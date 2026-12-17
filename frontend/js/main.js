@@ -33,6 +33,14 @@ async function api(path, options = {}) {
   };
   try {
     const res = await fetch(url, { ...defaults, ...options });
+
+    if (res.status === 401 && path !== "/auth/login") {
+      // Session missing/expired. Show the login screen instead of
+      // letting every caller independently guess what a 401 means.
+      showLoginScreen("Your session expired — please sign in again.");
+      throw new Error("Not authenticated");
+    }
+
     const json = await res.json();
     if (!res.ok || !json.success) {
       throw new Error(json.message || "API error");
@@ -54,7 +62,8 @@ function toast(message, type = "info") {
   const container = document.getElementById("toast-container");
   const el = document.createElement("div");
   el.className = `toast ${type}`;
-  el.innerHTML = `<span>${icons[type] || icons.info}</span><span>${message}</span>`;
+  el.append(...[icons[type] || icons.info, message].map(text =>
+    Object.assign(document.createElement("span"), { textContent: text })));
   container.appendChild(el);
   setTimeout(() => el.remove(), 3500);
 }
@@ -249,6 +258,7 @@ async function loadProducts() {
 
 function renderProductsTable(products) {
   const tbody = document.getElementById("products-tbody");
+  state.productRows = products;
   if (!products.length) {
     tbody.innerHTML = `<tr><td colspan="8"><div class="empty-state"><p>No products found</p></div></td></tr>`;
     return;
@@ -281,7 +291,7 @@ function renderProductsTable(products) {
       <td class="text-right mono text-muted">${p.reorder_level}</td>
       <td>
         <div class="flex gap-2">
-          <button class="btn btn-sm btn-secondary" onclick="openStockAdjust(${p.id}, '${escHtml(p.name)}', ${p.quantity_in_stock})">Adjust</button>
+          <button class="btn btn-sm btn-secondary" onclick="openStockAdjust(${p.id})">Adjust</button>
           <button class="btn btn-sm btn-secondary" onclick="openEditProduct(${p.id})">Edit</button>
           <button class="btn btn-sm btn-danger" onclick="deleteProduct(${p.id})">Del</button>
         </div>
@@ -350,7 +360,7 @@ async function loadSales() {
 function renderSalesTable(sales) {
   const tbody = document.getElementById("sales-tbody");
   if (!sales.length) {
-    tbody.innerHTML = `<tr><td colspan="6"><div class="empty-state"><p>No sales recorded yet</p></div></td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="7"><div class="empty-state"><p>No sales recorded yet</p></div></td></tr>`;
     return;
   }
   tbody.innerHTML = sales.map(s => {
@@ -363,8 +373,31 @@ function renderSalesTable(sales) {
       <td class="mono text-right">₹${Number(s.final_amount).toLocaleString("en-IN")}</td>
       <td>${escHtml(s.payment_method || "—")}</td>
       <td><span class="badge badge-${statusClass}">${s.status}</span></td>
+      <td><div class="flex gap-2">
+        <button class="btn btn-sm btn-secondary" onclick="viewSale(${s.id})">View</button>
+        ${s.status === "completed" ? `<button class="btn btn-sm btn-secondary" onclick="setSaleStatus(${s.id}, 'cancelled')">Cancel</button>
+        <button class="btn btn-sm btn-danger" onclick="setSaleStatus(${s.id}, 'refunded')">Refund</button>` : ""}
+      </div></td>
     </tr>`;
   }).join("");
+}
+
+async function viewSale(id) {
+  try {
+    const s = await api(`/sales/${id}`);
+    alert([s.invoice_number,
+      ...s.items.map(i => `${i.product_name}: ${i.quantity} × ₹${i.unit_price}`),
+      `Discount: ₹${s.discount}`, `Total: ₹${s.final_amount}`].join("\n"));
+  } catch (e) { toast(e.message, "error"); }
+}
+
+async function setSaleStatus(id, status) {
+  if (!confirm(`Mark this sale ${status} and put its items back in stock?`)) return;
+  try {
+    await api(`/sales/${id}/status`, { method: "PATCH", body: JSON.stringify({ status }) });
+    toast(`Sale ${status}`, "success");
+    loadSales();
+  } catch (e) { toast(e.message, "error"); }
 }
 
 // ─────────────────────────────────────────────
@@ -398,25 +431,8 @@ function renderAlerts(alerts) {
         </div>
         <div class="alert-meta">Suggested restock qty: <strong>${a.reorder_quantity || "—"}</strong></div>
       </div>
-      <button class="btn btn-sm btn-secondary" onclick="resolveAlert(${a.id}, this)">Mark Resolved</button>
     </div>
   `).join("");
-}
-
-async function resolveAlert(alertId, btn) {
-  btn.disabled = true;
-  try {
-    await api(`/alerts/${alertId}/resolve`, { method: "PATCH" });
-    toast("Alert resolved", "success");
-    loadAlerts();
-    state.alertCount = Math.max(0, state.alertCount - 1);
-    const badge = document.getElementById("alert-badge");
-    badge.textContent = state.alertCount;
-    badge.style.display = state.alertCount > 0 ? "inline-block" : "none";
-  } catch (e) {
-    toast("Failed to resolve alert", "error");
-    btn.disabled = false;
-  }
 }
 
 // ─────────────────────────────────────────────
@@ -505,6 +521,8 @@ function populateProductForm(product, categories, suppliers) {
   } else {
     document.getElementById("f-sku").readOnly = false;
   }
+  // later stock changes go through Adjust, so they are logged
+  document.getElementById("f-quantity_in_stock").disabled = !!product;
 }
 
 async function submitProductForm() {
@@ -520,8 +538,8 @@ async function submitProductForm() {
     unit_price: parseFloat(val("f-unit_price")) || 0,
     selling_price: parseFloat(val("f-selling_price")) || 0,
     quantity_in_stock: parseInt(val("f-quantity_in_stock")) || 0,
-    reorder_level: parseInt(val("f-reorder_level")) || 10,
-    reorder_quantity: parseInt(val("f-reorder_quantity")) || 50,
+    reorder_level: Number(val("f-reorder_level") || 10),
+    reorder_quantity: Number(val("f-reorder_quantity") || 50),
     unit: val("f-unit") || "pcs",
   };
 
@@ -560,9 +578,10 @@ async function deleteProduct(id) {
 // STOCK ADJUSTMENT MODAL
 // ─────────────────────────────────────────────
 
-function openStockAdjust(productId, productName, currentStock) {
-  document.getElementById("adj-product-name").textContent = productName;
-  document.getElementById("adj-current-stock").textContent = currentStock;
+function openStockAdjust(productId) {
+  const p = state.productRows.find(row => row.id === productId);
+  document.getElementById("adj-product-name").textContent = p.name;
+  document.getElementById("adj-current-stock").textContent = p.quantity_in_stock;
   document.getElementById("adj-quantity").value = "";
   document.getElementById("adj-type").value = "adjustment";
   document.getElementById("adj-notes").value = "";
@@ -573,11 +592,11 @@ function openStockAdjust(productId, productName, currentStock) {
 async function submitStockAdjust() {
   const form = document.getElementById("adj-form");
   const id = form.dataset.id;
-  const quantity = parseInt(document.getElementById("adj-quantity").value);
+  const quantity = Number(document.getElementById("adj-quantity").value);
   const type = document.getElementById("adj-type").value;
   const notes = document.getElementById("adj-notes").value;
 
-  if (isNaN(quantity) || quantity === 0) {
+  if (!Number.isInteger(quantity) || quantity === 0) {
     toast("Enter a non-zero quantity", "warning");
     return;
   }
@@ -680,6 +699,13 @@ async function deleteSupplier(id) {
 
 let saleItems = [];
 
+async function loadSaleProducts(search) {
+  const data = await api(`/products?${new URLSearchParams({ per_page: 100, search })}`);
+  document.getElementById("sale-product-select").innerHTML =
+    `<option value="">— Select Product (${data.total} found) —</option>` +
+    data.products.map(p => `<option value="${p.id}" data-name="${escHtml(p.name)}" data-price="${p.selling_price}" data-stock="${p.quantity_in_stock}">${escHtml(p.name)} (${p.quantity_in_stock} ${escHtml(p.unit)}) — ₹${Number(p.selling_price).toLocaleString("en-IN")}</option>`).join("");
+}
+
 async function openNewSale() {
   saleItems = [];
   document.getElementById("sale-customer").value = "";
@@ -688,15 +714,8 @@ async function openNewSale() {
   document.getElementById("sale-discount").value = "0";
   document.getElementById("sale-notes").value = "";
 
-  // Load products for the item selector
-  const data = await api("/products?per_page=100");
-  const select = document.getElementById("sale-product-select");
-  select.innerHTML = `<option value="">— Select Product —</option>` +
-    data.products.map(p =>
-      `<option value="${p.id}" data-price="${p.selling_price}" data-stock="${p.quantity_in_stock}">
-        ${escHtml(p.name)} (${p.quantity_in_stock} ${escHtml(p.unit)}) — ₹${Number(p.selling_price).toLocaleString()}
-      </option>`
-    ).join("");
+  document.getElementById("sale-search").value = "";
+  await loadSaleProducts("");
 
   renderSaleItems();
   openModal("sale-modal");
@@ -707,8 +726,8 @@ function addSaleItem() {
   const option = select.options[select.selectedIndex];
   if (!option.value) return toast("Please select a product", "warning");
 
-  const qty = parseInt(document.getElementById("sale-qty").value);
-  if (!qty || qty < 1) return toast("Enter a valid quantity", "warning");
+  const qty = Number(document.getElementById("sale-qty").value);
+  if (!Number.isInteger(qty) || qty < 1) return toast("Enter a valid quantity", "warning");
 
   const stock = parseInt(option.dataset.stock);
   if (qty > stock) return toast(`Only ${stock} units available`, "warning");
@@ -719,7 +738,7 @@ function addSaleItem() {
   } else {
     saleItems.push({
       product_id: parseInt(option.value),
-      name: option.text.split("(")[0].trim(),
+      name: option.dataset.name,
       unit_price: parseFloat(option.dataset.price),
       quantity: qty,
     });
@@ -760,7 +779,10 @@ function renderSaleItems() {
   document.getElementById("sale-total-display").textContent = `₹${(total - discount).toLocaleString("en-IN")}`;
 }
 
+let savingSale = false;
+
 async function submitSale() {
+  if (savingSale) return; // a double-click must not sell twice
   if (!saleItems.length) return toast("Add at least one item", "warning");
 
   const data = {
@@ -772,6 +794,7 @@ async function submitSale() {
     items: saleItems,
   };
 
+  savingSale = true;
   try {
     const res = await api("/sales", { method: "POST", body: JSON.stringify(data) });
     toast(`Sale recorded! Invoice: ${res.invoice_number}`, "success");
@@ -782,6 +805,8 @@ async function submitSale() {
     if (state.currentPage === "dashboard") loadDashboard();
   } catch (e) {
     toast(e.message, "error");
+  } finally {
+    savingSale = false;
   }
 }
 
@@ -869,7 +894,7 @@ function escHtml(str) {
 let appInitialized = false;
 
 function initApp() {
-  if (appInitialized) return; // guards against double-init
+  if (appInitialized) return; // guards against double-init if checkAuth ever re-fires
   appInitialized = true;
 
   // Nav click handlers
@@ -925,6 +950,97 @@ function initApp() {
   navigate("dashboard");
 }
 
+// ─────────────────────────────────────────────
+// AUTH / LOGIN SCREEN
+// ─────────────────────────────────────────────
+// The dashboard requires a login (see api/auth.py) — everything above
+// this section only ever runs after checkAuth() confirms a session.
+
+function showLoginScreen(message) {
+  document.getElementById("login-screen").classList.remove("hidden");
+  const errEl = document.getElementById("login-error");
+  if (message) {
+    errEl.textContent = message;
+    errEl.style.display = "block";
+  } else {
+    errEl.style.display = "none";
+  }
+  document.getElementById("login-password").value = "";
+  document.getElementById("login-username")?.focus();
+}
+
+function hideLoginScreen() {
+  document.getElementById("login-screen").classList.add("hidden");
+}
+
+async function checkAuth() {
+  try {
+    const res = await fetch(`${API_BASE}/auth/me`);
+    const json = await res.json();
+    if (json.data?.authenticated) {
+      document.getElementById("sidebar-user").textContent = json.data.username || "";
+      hideLoginScreen();
+      initApp();
+    } else {
+      showLoginScreen();
+    }
+  } catch (e) {
+    // Network hiccup or API unreachable — safe default is to require
+    // login rather than silently opening the dashboard.
+    showLoginScreen("Couldn't reach the server. Please try again.");
+  }
+}
+
+async function submitLogin() {
+  const username = val("login-username");
+  const password = document.getElementById("login-password").value;
+  const btn = document.getElementById("login-submit");
+
+  if (!username || !password) {
+    showLoginScreen("Enter both a username and password.");
+    return;
+  }
+
+  btn.disabled = true;
+  try {
+    const res = await fetch(`${API_BASE}/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username, password }),
+    });
+    const json = await res.json();
+    if (json.success) {
+      document.getElementById("sidebar-user").textContent = json.data.username || "";
+      hideLoginScreen();
+      initApp();
+    } else {
+      showLoginScreen(json.message || "Invalid username or password");
+    }
+  } catch (e) {
+    showLoginScreen("Couldn't reach the server. Please try again.");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function logout() {
+  try {
+    await fetch(`${API_BASE}/auth/logout`, { method: "POST" });
+  } catch (e) {
+    // Even if the request fails, still show the login screen locally —
+    // reloading picks up the real session state either way.
+  }
+  window.location.reload();
+}
+
 document.addEventListener("DOMContentLoaded", () => {
-  initApp();
+  // Enter key submits the login form from either field
+  document.getElementById("login-username")?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") submitLogin();
+  });
+  document.getElementById("login-password")?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") submitLogin();
+  });
+
+  checkAuth();
 });

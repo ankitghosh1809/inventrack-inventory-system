@@ -1,0 +1,57 @@
+"""TEST_DATABASE_URL=<throwaway db with schema.sql loaded> python -m unittest discover tests"""
+import os
+import sys
+import unittest
+
+URL = os.environ.get("TEST_DATABASE_URL")
+if URL:
+    os.environ.update(DATABASE_URL=URL, SECRET_KEY="test", ADMIN_USERNAME="admin", ADMIN_PASSWORD="test")
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "api"))
+    from app import app
+
+
+@unittest.skipUnless(URL, "set TEST_DATABASE_URL")
+class ApiTest(unittest.TestCase):
+    def setUp(self):
+        self.c = app.test_client()
+        self.c.post("/api/auth/login", json={"username": "admin", "password": "test"})
+
+    def stock(self, pid):
+        return self.c.get(f"/api/products/{pid}").json["data"]["quantity_in_stock"]
+
+    def sell(self, qty, **extra):
+        item = {"product_id": 1, "quantity": qty, "unit_price": 1}
+        return self.c.post("/api/sales", json={"items": [item], **extra})
+
+    def test_login_required(self):
+        self.assertEqual(app.test_client().get("/api/sales").status_code, 401)
+
+    def test_sale_uses_database_price_and_cancel_restocks(self):
+        before = self.stock(1)
+        sale = self.sell(2).json["data"]
+        self.assertEqual(float(sale["final_amount"]), 1198.0)
+        self.c.patch(f"/api/sales/{sale['sale_id']}/status", json={"status": "cancelled"})
+        self.assertEqual(self.stock(1), before)
+
+    def test_bad_sales_are_rejected(self):
+        before = self.stock(1)
+        for response in (self.sell(1.9), self.sell(1, discount=-5), self.sell(1, discount=999999)):
+            self.assertEqual(response.status_code, 400)
+        self.assertEqual(self.stock(1), before)
+
+    def test_damage_removes_stock(self):
+        before = self.stock(4)
+        self.c.patch("/api/products/4/stock", json={"quantity_change": 5, "movement_type": "damage"})
+        self.assertEqual(self.stock(4), before - 5)
+
+    def test_dashboard_alerts_and_readding_a_supplier(self):
+        data = self.c.get("/api/dashboard").json["data"]
+        self.assertGreater(data["alert_count"], 0)
+        self.assertEqual(data["alert_count"], len(self.c.get("/api/alerts").json["data"]))
+        self.c.delete("/api/suppliers/3")
+        supplier = {"name": "FurniturePlus", "email": "amit@furnitureplus.in"}
+        self.assertEqual(self.c.post("/api/suppliers", json=supplier).status_code, 201)
+
+
+if __name__ == "__main__":
+    unittest.main()

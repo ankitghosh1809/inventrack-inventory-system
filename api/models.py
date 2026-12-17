@@ -18,7 +18,8 @@ number and overselling — see create_sale's docstring below.
 import random
 import string
 import psycopg2.extras
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from database import execute_query, get_connection
 
 
@@ -28,7 +29,7 @@ from database import execute_query, get_connection
 
 def generate_invoice_number():
     """Generate a unique invoice number like INV-20240512-A3X9."""
-    today = datetime.now().strftime("%Y%m%d")
+    today = datetime.now(timezone(timedelta(hours=5, minutes=30))).strftime("%Y%m%d")
     suffix = "".join(random.choices(string.ascii_uppercase + string.digits, k=4))
     return f"INV-{today}-{suffix}"
 
@@ -95,6 +96,12 @@ def get_supplier_by_id(supplier_id):
 
 
 def create_supplier(data):
+    old = execute_query(
+        "SELECT id FROM suppliers WHERE email = %s AND NOT is_active", (data["email"],), fetch=True
+    )
+    if old:  # adding a removed supplier again brings it back
+        update_supplier(old[0]["id"], {**data, "is_active": True})
+        return old[0]["id"]
     return execute_query(
         """INSERT INTO suppliers (name, contact_person, email, phone, address, city, country)
            VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id""",
@@ -265,6 +272,11 @@ def adjust_stock(product_id, quantity_change, movement_type="adjustment", notes=
     negative). Row-locks the product for the read-modify-write so two
     concurrent adjustments on the same product can't race each other
     the same way create_sale's could — see create_sale's docstring."""
+    signs = {"purchase": 1, "return": 1, "damage": -1, "adjustment": 0}
+    if movement_type not in signs:
+        raise ValueError("Unknown movement type")
+    if signs[movement_type]:  # "damage 5" removes 5, whatever sign was typed
+        quantity_change = signs[movement_type] * abs(quantity_change)
     conn = get_connection()
     cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
     try:
@@ -286,7 +298,6 @@ def adjust_stock(product_id, quantity_change, movement_type="adjustment", notes=
             quantity_change=quantity_change, quantity_after=new_stock,
             notes=notes, created_by=created_by,
         )
-        _check_and_create_alert_tx(cur, product_id, new_stock, product["reorder_level"])
 
         conn.commit()
         return new_stock
@@ -376,7 +387,7 @@ def create_sale(sale_data, items, created_by="system"):
         for product_id in sorted(qty_by_product):
             cur.execute("SELECT * FROM products WHERE id = %s FOR UPDATE", (product_id,))
             product = cur.fetchone()
-            if not product:
+            if not product or not product["is_active"]:
                 raise ValueError(f"Product {product_id} not found")
             needed = qty_by_product[product_id]
             if product["quantity_in_stock"] < needed:
@@ -387,8 +398,12 @@ def create_sale(sale_data, items, created_by="system"):
             products[product_id] = product
 
         invoice = generate_invoice_number()
+        for item in items:  # never trust a price sent by the browser
+            item["unit_price"] = products[item["product_id"]]["selling_price"]
         total_amount = sum(i["quantity"] * i["unit_price"] for i in items)
-        discount = sale_data.get("discount", 0)
+        discount = Decimal(str(sale_data.get("discount") or 0))
+        if not 0 <= discount <= total_amount:
+            raise ValueError("Discount must be between 0 and the sale total")
         final_amount = total_amount - discount
 
         cur.execute(
@@ -431,7 +446,6 @@ def create_sale(sale_data, items, created_by="system"):
                 quantity_change=-needed, quantity_after=new_stock,
                 reference_id=sale_id, created_by=created_by,
             )
-            _check_and_create_alert_tx(cur, product_id, new_stock, product["reorder_level"])
 
         conn.commit()
         return {"sale_id": sale_id, "invoice_number": invoice, "final_amount": final_amount}
@@ -458,7 +472,7 @@ def cancel_or_refund_sale(sale_id, new_status, created_by="system"):
         if sale["status"] in ("cancelled", "refunded"):
             raise ValueError(f"Sale is already {sale['status']}")
 
-        cur.execute("SELECT * FROM sale_items WHERE sale_id = %s", (sale_id,))
+        cur.execute("SELECT * FROM sale_items WHERE sale_id = %s ORDER BY product_id", (sale_id,))
         sale_items = cur.fetchall()
 
         for item in sale_items:
@@ -535,22 +549,14 @@ def get_sale_by_id(sale_id):
 # ─────────────────────────────────────────────
 
 def get_active_alerts():
+    """Computed live, so it can't go stale or miss a product."""
     return execute_query(
-        """SELECT ra.*, p.name AS product_name, p.sku, p.reorder_quantity,
-                  s.name AS supplier_name, s.email AS supplier_email
-           FROM restock_alerts ra
-           JOIN products p ON ra.product_id = p.id
-           LEFT JOIN suppliers s ON p.supplier_id = s.id
-           WHERE ra.is_resolved = FALSE
-           ORDER BY ra.created_at DESC""",
+        """SELECT p.id, p.name AS product_name, p.sku, p.quantity_in_stock AS current_stock,
+                  p.reorder_level, p.reorder_quantity, s.name AS supplier_name, s.email AS supplier_email
+           FROM products p LEFT JOIN suppliers s ON p.supplier_id = s.id
+           WHERE p.is_active AND p.quantity_in_stock <= p.reorder_level
+           ORDER BY p.quantity_in_stock, p.name""",
         fetch=True,
-    )
-
-
-def resolve_alert(alert_id):
-    return execute_query(
-        "UPDATE restock_alerts SET is_resolved = TRUE, resolved_at = NOW() WHERE id = %s",
-        (alert_id,),
     )
 
 
@@ -580,7 +586,7 @@ def get_dashboard_summary():
     # Revenue today
     today_revenue = execute_query(
         """SELECT COALESCE(SUM(final_amount), 0) AS revenue
-           FROM sales WHERE DATE(created_at) = CURRENT_DATE AND status = 'completed'""",
+           FROM sales WHERE DATE(created_at + INTERVAL '330 minutes') = DATE(NOW() AT TIME ZONE 'Asia/Kolkata') AND status = 'completed'""",
         fetch=True,
     )[0]["revenue"]
 
@@ -588,15 +594,10 @@ def get_dashboard_summary():
     month_revenue = execute_query(
         """SELECT COALESCE(SUM(final_amount), 0) AS revenue
            FROM sales
-           WHERE DATE_TRUNC('month', created_at) = DATE_TRUNC('month', NOW())
+           WHERE DATE_TRUNC('month', created_at + INTERVAL '330 minutes') = DATE_TRUNC('month', NOW() AT TIME ZONE 'Asia/Kolkata')
              AND status = 'completed'""",
         fetch=True,
     )[0]["revenue"]
-
-    # Active alerts count
-    alert_count = execute_query(
-        "SELECT COUNT(*) AS cnt FROM restock_alerts WHERE is_resolved = FALSE", fetch=True
-    )[0]["cnt"]
 
     return {
         "total_products": total_products,
@@ -605,20 +606,20 @@ def get_dashboard_summary():
         "total_suppliers": total_suppliers,
         "today_revenue": float(today_revenue),
         "month_revenue": float(month_revenue),
-        "alert_count": alert_count,
+        "alert_count": low_stock_count,
     }
 
 
 def get_sales_chart_data(days=7):
     """Daily revenue for the last N days."""
     return execute_query(
-        """SELECT DATE(created_at) AS date,
+        """SELECT DATE(created_at + INTERVAL '330 minutes') AS date,
                   COUNT(*) AS orders,
                   COALESCE(SUM(final_amount), 0) AS revenue
            FROM sales
-           WHERE created_at >= NOW() - (%s || ' days')::interval
+           WHERE DATE(created_at + INTERVAL '330 minutes') > DATE(NOW() AT TIME ZONE 'Asia/Kolkata') - %s
              AND status = 'completed'
-           GROUP BY DATE(created_at)
+           GROUP BY 1
            ORDER BY date""",
         (days,),
         fetch=True,
@@ -631,6 +632,7 @@ def get_top_selling_products(limit=5):
                   SUM(si.total_price) AS total_revenue
            FROM sale_items si
            JOIN products p ON si.product_id = p.id
+           JOIN sales sa ON sa.id = si.sale_id AND sa.status = 'completed'
            GROUP BY p.id, p.name, p.sku
            ORDER BY total_sold DESC
            LIMIT %s""",
@@ -666,18 +668,3 @@ def _log_stock_movement_tx(cur, product_id, movement_type, quantity_change, quan
            VALUES (%s, %s, %s, %s, %s, %s, %s)""",
         (product_id, movement_type, quantity_change, quantity_after, reference_id, notes, created_by),
     )
-
-
-def _check_and_create_alert_tx(cur, product_id, current_stock, reorder_level):
-    """Create a restock alert if stock has dropped to or below the reorder level."""
-    if current_stock <= reorder_level:
-        cur.execute(
-            "SELECT id FROM restock_alerts WHERE product_id = %s AND is_resolved = FALSE",
-            (product_id,),
-        )
-        if not cur.fetchone():
-            cur.execute(
-                """INSERT INTO restock_alerts (product_id, current_stock, reorder_level)
-                   VALUES (%s, %s, %s)""",
-                (product_id, current_stock, reorder_level),
-            )

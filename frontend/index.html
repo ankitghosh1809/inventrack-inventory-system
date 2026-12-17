@@ -12,6 +12,33 @@
 </head>
 <body>
 
+  <!-- ═══════════════ LOGIN SCREEN ═══════════════ -->
+  <!-- Visible by default (fails closed): main.js hides it once
+       GET /api/auth/me confirms an active session, or after a
+       successful login. The dashboard underneath never fetches or
+       shows real data until that happens. -->
+  <div id="login-screen">
+    <div class="login-card">
+      <div class="login-brand">
+        <span class="brand-name">Management</span>
+        <span class="brand-title">InvenTrack<span class="brand-dot"></span></span>
+      </div>
+      <p class="login-sub">Sign in to continue</p>
+      <form id="login-form" onsubmit="return false">
+        <div class="form-group">
+          <label for="login-username">Username</label>
+          <input type="text" id="login-username" autocomplete="username" placeholder="Username" />
+        </div>
+        <div class="form-group">
+          <label for="login-password">Password</label>
+          <input type="password" id="login-password" autocomplete="current-password" placeholder="Password" />
+        </div>
+        <div id="login-error" class="login-error" style="display:none"></div>
+        <button class="btn btn-primary" type="button" id="login-submit" onclick="submitLogin()" style="width:100%;justify-content:center;margin-top:6px">Sign In</button>
+      </form>
+    </div>
+  </div>
+
   <!-- Backdrop shown behind the sidebar when it's opened as a mobile drawer -->
   <div id="sidebar-overlay"></div>
 
@@ -54,6 +81,11 @@
         <span class="nav-badge" id="alert-badge" style="display:none">0</span>
       </div>
     </nav>
+
+    <div class="sidebar-footer">
+      <span id="sidebar-user"></span>
+      <button type="button" id="logout-btn" onclick="logout()">Log out</button>
+    </div>
   </aside>
 
   <!-- ═══════════════ MAIN AREA ═══════════════ -->
@@ -65,10 +97,6 @@
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
       </button>
       <h1 class="header-title" id="header-title">Dashboard</h1>
-      <div class="header-search">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-        <input type="text" placeholder="Quick search…" id="global-search" />
-      </div>
     </header>
 
     <!-- ─── DASHBOARD PAGE ─── -->
@@ -335,11 +363,11 @@
                     <th>Date</th>
                     <th class="text-right">Amount</th>
                     <th>Payment</th>
-                    <th>Status</th>
+                    <th>Status</th><th></th>
                   </tr>
                 </thead>
                 <tbody id="sales-tbody">
-                  <tr><td colspan="6" style="padding:32px;text-align:center;color:var(--text-muted)">Loading sales…</td></tr>
+                  <tr><td colspan="7" style="padding:32px;text-align:center;color:var(--text-muted)">Loading sales…</td></tr>
                 </tbody>
               </table>
             </div>
@@ -563,6 +591,7 @@
         <!-- Item Adder -->
         <div style="margin:18px 0 10px;font-weight:600;font-size:.9rem">Add Items</div>
         <div style="display:flex;gap:8px;margin-bottom:12px">
+          <input type="text" id="sale-search" placeholder="Name or SKU…" oninput="loadSaleProducts(this.value)" style="width:140px" />
           <select id="sale-product-select" style="flex:1"><option value="">— Select Product —</option></select>
           <input type="number" id="sale-qty" value="1" min="1" style="width:80px" />
           <button class="btn btn-secondary" onclick="addSaleItem()">Add</button>
