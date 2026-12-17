@@ -39,6 +39,10 @@ class ApiTest(unittest.TestCase):
             self.assertEqual(response.status_code, 400)
         self.assertEqual(self.stock(1), before)
 
+    def test_fractional_opening_stock_is_rejected(self):
+        product = {"name": "X", "sku": "FRAC-1", "unit_price": 1, "selling_price": 2, "quantity_in_stock": 1.9}
+        self.assertEqual(self.c.post("/api/products", json=product).status_code, 400)
+
     def test_damage_removes_stock(self):
         before = self.stock(4)
         self.c.patch("/api/products/4/stock", json={"quantity_change": 5, "movement_type": "damage"})

@@ -211,7 +211,7 @@ Every `/api/*` endpoint below requires a logged-in session **except** `/api/heal
 
 | Method | Endpoint | Description |
 |---|---|---|
-| GET | `/api/alerts` | Get all unresolved low-stock alerts |
+| GET | `/api/alerts` | Get products at or below their reorder level |
 
 ### Categories
 
@@ -238,7 +238,7 @@ categories ──┐
               ├── products ──── sale_items ──── sales
 suppliers  ──┘        │
                        ├── stock_movements
-                       └── restock_alerts
+                       └── restock_alerts (no longer used)
 ```
 
 - Products belong to one category and one supplier

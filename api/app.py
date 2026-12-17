@@ -100,6 +100,12 @@ def whole(value, field_name):
     return int(number)
 
 
+def check_whole_fields(data):
+    for key in ("quantity_in_stock", "reorder_level", "reorder_quantity"):
+        if data.get(key) not in (None, ""):
+            data[key] = whole(data[key], key)
+
+
 def db_error_message(e):
     """Map common Postgres error codes to a message that's safe to
     show the caller, instead of leaking str(e) (which can include raw
@@ -293,6 +299,7 @@ def add_product():
     try:
         data["unit_price"] = to_number(data["unit_price"], "unit_price")
         data["selling_price"] = to_number(data["selling_price"], "selling_price")
+        check_whole_fields(data)
     except ValueError as e:
         return error(str(e))
 
@@ -322,6 +329,7 @@ def update_product(product_id):
     try:
         data["unit_price"] = to_number(data["unit_price"], "unit_price")
         data["selling_price"] = to_number(data["selling_price"], "selling_price")
+        check_whole_fields(data)
     except ValueError as e:
         return error(str(e))
 

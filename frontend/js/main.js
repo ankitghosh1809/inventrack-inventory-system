@@ -537,7 +537,7 @@ async function submitProductForm() {
     supplier_id: val("f-supplier") || null,
     unit_price: parseFloat(val("f-unit_price")) || 0,
     selling_price: parseFloat(val("f-selling_price")) || 0,
-    quantity_in_stock: parseInt(val("f-quantity_in_stock")) || 0,
+    quantity_in_stock: Number(val("f-quantity_in_stock") || 0),
     reorder_level: Number(val("f-reorder_level") || 10),
     reorder_quantity: Number(val("f-reorder_quantity") || 50),
     unit: val("f-unit") || "pcs",
@@ -589,7 +589,10 @@ function openStockAdjust(productId) {
   openModal("adjust-modal");
 }
 
+let savingStock = false;
+
 async function submitStockAdjust() {
+  if (savingStock) return; // a double-click must not adjust twice
   const form = document.getElementById("adj-form");
   const id = form.dataset.id;
   const quantity = Number(document.getElementById("adj-quantity").value);
@@ -601,6 +604,7 @@ async function submitStockAdjust() {
     return;
   }
 
+  savingStock = true;
   try {
     const res = await api(`/products/${id}/stock`, {
       method: "PATCH",
@@ -611,6 +615,8 @@ async function submitStockAdjust() {
     loadProducts();
   } catch (e) {
     toast(e.message, "error");
+  } finally {
+    savingStock = false;
   }
 }
 

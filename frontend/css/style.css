@@ -225,25 +225,6 @@ input, select, textarea { font-family: inherit; }
   z-index: 99;
 }
 #sidebar-overlay.show { display: block; }
-.header-search {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 6px 12px;
-  width: 220px;
-}
-.header-search input {
-  border: none;
-  background: transparent;
-  outline: none;
-  font-size: .88rem;
-  color: var(--text);
-  width: 100%;
-}
-.header-search input::placeholder { color: var(--text-muted); }
 
 /* ── Page Sections ── */
 .page-section { display: none; }
@@ -677,7 +658,6 @@ canvas { max-width: 100%; }
 
   #menu-toggle { display: flex; }
 
-  .header-search { width: 180px; }
 }
 
 /* ── Phone ── */
@@ -686,8 +666,6 @@ canvas { max-width: 100%; }
 
   #top-header { padding: 0 14px; gap: 10px; }
   .header-title { font-size: .95rem; }
-  .header-search { width: auto; flex: 1; max-width: 160px; }
-  .header-search input { min-width: 0; }
 
   .page-content { padding: 16px; }
 
