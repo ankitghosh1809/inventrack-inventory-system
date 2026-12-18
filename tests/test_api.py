@@ -53,6 +53,21 @@ class ApiTest(unittest.TestCase):
         after = self.c.get("/api/dashboard").json["data"]["month_profit"]
         self.assertAlmostEqual(after - before, 599 - (cost + 50), places=1)
 
+    def test_gst_invoice_numbers_and_tax_split(self):
+        p = self.c.get("/api/products/1").json["data"]
+        self.c.put("/api/products/1", json={"name": p["name"], "unit_price": float(p["unit_price"]),
+                                            "selling_price": 599, "gst_rate": 18, "hsn_code": "8471"})
+        self.c.put("/api/settings", json={"business_name": "Test Shop", "business_gstin": "27ABCDE1234F1Z5"})
+        same = self.sell(1, customer_gstin="27ABCDE1234F1Z5").json["data"]
+        other = self.sell(1, customer_gstin="29ABCDE1234F1Z5").json["data"]
+        self.assertRegex(same["invoice_number"], r"^INV/\d\d-\d\d/\d{6}$")
+        self.assertEqual(len(same["invoice_number"]), 16)
+        self.assertEqual(int(other["invoice_number"][-6:]), int(same["invoice_number"][-6:]) + 1)
+        page = self.c.get(f"/api/sales/{same['sale_id']}/invoice").get_data(as_text=True)
+        self.assertTrue("CGST" in page and "SGST" in page and "507.63" in page and "Test Shop" in page)
+        self.assertIn("IGST", self.c.get(f"/api/sales/{other['sale_id']}/invoice").get_data(as_text=True))
+        self.assertEqual(self.sell(1, customer_gstin="BAD").status_code, 400)
+
     def test_damage_removes_stock(self):
         before = self.stock(4)
         self.c.patch("/api/products/4/stock", json={"quantity_change": 5, "movement_type": "damage"})

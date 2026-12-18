@@ -352,10 +352,13 @@
             <h2>Sales</h2>
             <p>Record new sales and view sales history</p>
           </div>
+          <div class="flex gap-2">
+          <button class="btn btn-secondary" onclick="openBusinessDetails()">Business details</button>
           <button class="btn btn-primary" onclick="openNewSale()">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
             Record Sale
           </button>
+          </div>
         </div>
 
         <div class="filter-bar">
@@ -444,6 +447,14 @@
             <div class="form-group">
               <label for="f-selling_price">Selling Price (₹) *</label>
               <input type="number" id="f-selling_price" min="0" step="0.01" placeholder="0.00" />
+            </div>
+            <div class="form-group">
+              <label for="f-hsn_code">HSN Code</label>
+              <input type="text" id="f-hsn_code" maxlength="8" placeholder="e.g. 8471" />
+            </div>
+            <div class="form-group">
+              <label for="f-gst_rate">GST Rate (%) — already in the price</label>
+              <input type="number" id="f-gst_rate" min="0" max="50" step="0.01" placeholder="e.g. 18" />
             </div>
             <div class="form-group">
               <label for="f-quantity_in_stock">Opening Stock</label>
@@ -571,6 +582,29 @@
     </div>
   </div>
 
+  <!-- Business Details Modal -->
+  <div class="modal-overlay" id="business-modal">
+    <div class="modal" style="max-width:440px">
+      <div class="modal-header">
+        <h3>Business Details</h3>
+        <button class="modal-close" onclick="closeModal('business-modal')">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="text-muted" style="font-size:.85rem;margin-bottom:12px">Printed on every invoice. Add your GSTIN to get a Tax Invoice.</p>
+        <div class="form-grid cols-1">
+          <div class="form-group"><label for="biz-name">Business Name</label><input type="text" id="biz-name" /></div>
+          <div class="form-group"><label for="biz-address">Address</label><textarea id="biz-address" rows="2"></textarea></div>
+          <div class="form-group"><label for="biz-gstin">GSTIN</label><input type="text" id="biz-gstin" maxlength="15" /></div>
+          <div class="form-group"><label for="biz-phone">Phone</label><input type="text" id="biz-phone" /></div>
+        </div>
+        <div class="form-actions">
+          <button class="btn btn-secondary" type="button" onclick="closeModal('business-modal')">Cancel</button>
+          <button class="btn btn-primary" type="button" onclick="saveBusinessDetails()">Save</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- New Sale Modal -->
   <div class="modal-overlay" id="sale-modal">
     <div class="modal" style="max-width:640px">
@@ -587,6 +621,10 @@
           <div class="form-group">
             <label for="sale-email">Customer Email</label>
             <input type="email" id="sale-email" placeholder="customer@email.com" />
+          </div>
+          <div class="form-group">
+            <label for="sale-gstin">Customer GSTIN (optional)</label>
+            <input type="text" id="sale-gstin" maxlength="15" placeholder="For business customers" />
           </div>
           <div class="form-group">
             <label for="sale-payment">Payment Method</label>

@@ -1,4 +1,4 @@
-import sys, os
+import re, sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 """
@@ -20,6 +20,7 @@ import psycopg2
 
 import models
 from config import Config
+from invoice import render_invoice
 from auth import auth_bp, OPEN_PATHS
 from database import get_connection, ensure_schema
 
@@ -104,6 +105,19 @@ def check_whole_fields(data):
     for key in ("quantity_in_stock", "reorder_level", "reorder_quantity"):
         if data.get(key) not in (None, ""):
             data[key] = whole(data[key], key)
+
+
+GSTIN = re.compile(r"\d{2}[A-Z0-9]{13}")
+
+
+def check_tax_fields(data):
+    rate = to_number(data.get("gst_rate") or 0, "gst_rate")
+    if not 0 <= rate <= 50:
+        raise ValueError("GST rate must be between 0 and 50")
+    hsn = str(data.get("hsn_code") or "").strip()
+    if hsn and not re.fullmatch(r"\d{4,8}", hsn):
+        raise ValueError("HSN code must be 4 to 8 digits")
+    data["gst_rate"], data["hsn_code"] = rate, hsn or None
 
 
 def db_error_message(e):
@@ -306,6 +320,7 @@ def add_product():
         data["unit_price"] = to_number(data["unit_price"], "unit_price")
         data["selling_price"] = to_number(data["selling_price"], "selling_price")
         check_whole_fields(data)
+        check_tax_fields(data)
     except ValueError as e:
         return error(str(e))
 
@@ -336,6 +351,7 @@ def update_product(product_id):
         data["unit_price"] = to_number(data["unit_price"], "unit_price")
         data["selling_price"] = to_number(data["selling_price"], "selling_price")
         check_whole_fields(data)
+        check_tax_fields(data)
     except ValueError as e:
         return error(str(e))
 
@@ -434,6 +450,11 @@ def create_sale():
         if item["quantity"] <= 0:
             return error("Item quantity must be greater than zero")
 
+    gstin = (data.get("customer_gstin") or "").strip().upper()
+    if gstin and not GSTIN.fullmatch(gstin):
+        return error("Customer GSTIN must be 15 characters, starting with the 2-digit state code")
+    data["customer_gstin"] = gstin
+
     try:
         result = models.create_sale(data, data["items"], created_by=session.get("username", "system"))
         return success(result, "Sale recorded successfully", 201)
@@ -478,6 +499,30 @@ def list_alerts():
 # ─────────────────────────────────────────────
 # HEALTH CHECK
 # ─────────────────────────────────────────────
+
+@app.route("/api/settings", methods=["GET"])
+def read_settings():
+    return success(models.get_settings())
+
+
+@app.route("/api/settings", methods=["PUT"])
+def write_settings():
+    data = request.get_json(silent=True) or {}
+    gstin = str(data.get("business_gstin", "")).strip().upper()
+    if gstin and not GSTIN.fullmatch(gstin):
+        return error("GSTIN must be 15 characters, starting with the 2-digit state code")
+    data["business_gstin"] = gstin
+    models.save_settings(data)
+    return success(models.get_settings(), "Business details saved")
+
+
+@app.route("/api/sales/<int:sale_id>/invoice")
+def sale_invoice(sale_id):
+    sale = models.get_sale_by_id(sale_id)
+    if not sale:
+        return error("Sale not found", 404)
+    return render_invoice(sale, models.get_settings())
+
 
 @app.route("/api/health", methods=["GET"])
 def health():

@@ -15,8 +15,6 @@ missing, or two concurrent sales both reading the same "stock available"
 number and overselling — see create_sale's docstring below.
 """
 
-import random
-import string
 import psycopg2.extras
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -27,11 +25,37 @@ from database import execute_query, get_connection
 # HELPERS
 # ─────────────────────────────────────────────
 
-def generate_invoice_number():
-    """Generate a unique invoice number like INV-20240512-A3X9."""
-    today = datetime.now(timezone(timedelta(hours=5, minutes=30))).strftime("%Y%m%d")
-    suffix = "".join(random.choices(string.ascii_uppercase + string.digits, k=4))
-    return f"INV-{today}-{suffix}"
+def next_invoice_number(cur):
+    """INV/26-27/000001: consecutive within the financial year (April to March) and
+    16 characters, as GST requires. Taken inside the sale's own transaction, so a
+    failed sale leaves no gap."""
+    now = datetime.now(timezone(timedelta(hours=5, minutes=30)))
+    start = now.year if now.month >= 4 else now.year - 1
+    fy = f"{start % 100:02d}-{(start + 1) % 100:02d}"
+    cur.execute(
+        "INSERT INTO invoice_counters (fy, last_no) VALUES (%s, 1) "
+        "ON CONFLICT (fy) DO UPDATE SET last_no = invoice_counters.last_no + 1 RETURNING last_no",
+        (fy,),
+    )
+    return f"INV/{fy}/{cur.fetchone()['last_no']:06d}"
+
+
+SETTING_KEYS = ("business_name", "business_address", "business_gstin", "business_phone")
+
+
+def get_settings():
+    rows = {r["key"]: r["value"] for r in execute_query("SELECT key, value FROM settings", fetch=True)}
+    return {k: rows.get(k, "") for k in SETTING_KEYS}
+
+
+def save_settings(data):
+    for key in SETTING_KEYS:
+        if key in data:
+            execute_query(
+                "INSERT INTO settings (key, value) VALUES (%s, %s) "
+                "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+                (key, str(data[key]).strip()),
+            )
 
 
 # ─────────────────────────────────────────────
@@ -206,8 +230,8 @@ def create_product(data, created_by="system"):
         cur.execute(
             """INSERT INTO products
                (name, sku, description, category_id, supplier_id, unit_price,
-                selling_price, quantity_in_stock, reorder_level, reorder_quantity, unit)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+                selling_price, quantity_in_stock, reorder_level, reorder_quantity, unit, hsn_code, gst_rate)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
             (
                 data["name"],
                 data["sku"],
@@ -220,6 +244,8 @@ def create_product(data, created_by="system"):
                 data.get("reorder_level", 10),
                 data.get("reorder_quantity", 50),
                 data.get("unit", "pcs"),
+                data.get("hsn_code"),
+                data.get("gst_rate", 0),
             ),
         )
         product_id = cur.fetchone()["id"]
@@ -250,7 +276,7 @@ def update_product(product_id, data):
     return execute_query(
         """UPDATE products SET name=%s, description=%s, category_id=%s, supplier_id=%s,
            unit_price=%s, selling_price=%s, reorder_level=%s, reorder_quantity=%s,
-           unit=%s, is_active=%s WHERE id=%s""",
+           unit=%s, hsn_code=%s, gst_rate=%s, is_active=%s WHERE id=%s""",
         (
             data["name"],
             data.get("description"),
@@ -261,6 +287,8 @@ def update_product(product_id, data):
             data.get("reorder_level", 10),
             data.get("reorder_quantity", 50),
             data.get("unit", "pcs"),
+            data.get("hsn_code"),
+            data.get("gst_rate", 0),
             data.get("is_active", True),
             product_id,
         ),
@@ -409,7 +437,7 @@ def create_sale(sale_data, items, created_by="system"):
                 )
             products[product_id] = product
 
-        invoice = generate_invoice_number()
+        invoice = next_invoice_number(cur)
         for item in items:  # never trust a price sent by the browser
             item["unit_price"] = products[item["product_id"]]["selling_price"]
         total_amount = sum(i["quantity"] * i["unit_price"] for i in items)
@@ -420,13 +448,14 @@ def create_sale(sale_data, items, created_by="system"):
 
         cur.execute(
             """INSERT INTO sales
-               (invoice_number, customer_name, customer_email, total_amount,
+               (invoice_number, customer_name, customer_email, customer_gstin, total_amount,
                 discount, final_amount, payment_method, status, notes, created_by)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
             (
                 invoice,
                 sale_data.get("customer_name"),
                 sale_data.get("customer_email"),
+                sale_data.get("customer_gstin") or None,
                 total_amount,
                 discount,
                 final_amount,
@@ -441,10 +470,11 @@ def create_sale(sale_data, items, created_by="system"):
         for item in items:
             item_total = item["quantity"] * item["unit_price"]
             cur.execute(
-                """INSERT INTO sale_items (sale_id, product_id, quantity, unit_price, total_price, cost_price)
-                   VALUES (%s, %s, %s, %s, %s, %s)""",
+                """INSERT INTO sale_items (sale_id, product_id, quantity, unit_price, total_price, cost_price, hsn_code, gst_rate)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
                 (sale_id, item["product_id"], item["quantity"], item["unit_price"], item_total,
-                 products[item["product_id"]]["unit_price"]),  # cost at the time of sale
+                 products[item["product_id"]]["unit_price"],  # cost at the time of sale
+                 products[item["product_id"]]["hsn_code"], products[item["product_id"]]["gst_rate"]),
             )
 
         for product_id, needed in qty_by_product.items():

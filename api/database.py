@@ -43,4 +43,14 @@ def ensure_schema():
         "UPDATE sale_items si SET cost_price = p.unit_price FROM products p "
         "WHERE si.product_id = p.id AND si.cost_price IS NULL"
     )
+    for statement in (
+        'ALTER TABLE products ADD COLUMN IF NOT EXISTS hsn_code VARCHAR(8)',
+        'ALTER TABLE products ADD COLUMN IF NOT EXISTS gst_rate DECIMAL(5,2) NOT NULL DEFAULT 0',
+        'ALTER TABLE sale_items ADD COLUMN IF NOT EXISTS hsn_code VARCHAR(8)',
+        'ALTER TABLE sale_items ADD COLUMN IF NOT EXISTS gst_rate DECIMAL(5,2) NOT NULL DEFAULT 0',
+        'ALTER TABLE sales ADD COLUMN IF NOT EXISTS customer_gstin VARCHAR(15)',
+        'CREATE TABLE IF NOT EXISTS invoice_counters (fy VARCHAR(5) PRIMARY KEY, last_no INT NOT NULL)',
+        "CREATE TABLE IF NOT EXISTS settings (key VARCHAR(40) PRIMARY KEY, value TEXT NOT NULL DEFAULT '')",
+    ):
+        execute_query(statement)
     _upgraded = True

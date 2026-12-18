@@ -163,3 +163,12 @@ INSERT INTO products (name, sku, description, category_id, supplier_id, unit_pri
 ('USB-C Cable',         'ACC-001',  '1.5m braided USB-C charging cable',          5, 1,   120.00,   249.00, 80, 15,  60, 'pcs'),
 ('Laptop Stand',        'ACC-002',  'Aluminium adjustable laptop stand',          5, 1,   800.00,  1499.00, 22,  8,  25, 'pcs')
 ON CONFLICT (sku) DO NOTHING;
+
+-- GST invoices (the app also applies these itself on startup)
+ALTER TABLE products ADD COLUMN IF NOT EXISTS hsn_code VARCHAR(8);
+ALTER TABLE products ADD COLUMN IF NOT EXISTS gst_rate DECIMAL(5,2) NOT NULL DEFAULT 0;
+ALTER TABLE sale_items ADD COLUMN IF NOT EXISTS hsn_code VARCHAR(8);
+ALTER TABLE sale_items ADD COLUMN IF NOT EXISTS gst_rate DECIMAL(5,2) NOT NULL DEFAULT 0;
+ALTER TABLE sales ADD COLUMN IF NOT EXISTS customer_gstin VARCHAR(15);
+CREATE TABLE IF NOT EXISTS invoice_counters (fy VARCHAR(5) PRIMARY KEY, last_no INT NOT NULL);
+CREATE TABLE IF NOT EXISTS settings (key VARCHAR(40) PRIMARY KEY, value TEXT NOT NULL DEFAULT '');

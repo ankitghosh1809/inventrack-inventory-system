@@ -377,6 +377,7 @@ function renderSalesTable(sales) {
       <td><span class="badge badge-${statusClass}">${s.status}</span></td>
       <td><div class="flex gap-2">
         <button class="btn btn-sm btn-secondary" onclick="viewSale(${s.id})">View</button>
+        <a class="btn btn-sm btn-secondary" href="/api/sales/${s.id}/invoice" target="_blank">Invoice</a>
         ${s.status === "completed" ? `<button class="btn btn-sm btn-secondary" onclick="setSaleStatus(${s.id}, 'cancelled')">Cancel</button>
         <button class="btn btn-sm btn-danger" onclick="setSaleStatus(${s.id}, 'refunded')">Refund</button>` : ""}
       </div></td>
@@ -512,7 +513,7 @@ function populateProductForm(product, categories, suppliers) {
     suppliers.map(s => `<option value="${s.id}" ${product?.supplier_id === s.id ? "selected" : ""}>${escHtml(s.name)}</option>`).join("");
 
   const fields = ["name", "sku", "description", "unit_price", "selling_price",
-    "quantity_in_stock", "reorder_level", "reorder_quantity", "unit"];
+    "quantity_in_stock", "reorder_level", "reorder_quantity", "unit", "hsn_code", "gst_rate"];
   fields.forEach(f => {
     const el = document.getElementById(`f-${f}`);
     if (el) el.value = product ? (product[f] ?? "") : (f === "unit" ? "pcs" : "");
@@ -543,6 +544,8 @@ async function submitProductForm() {
     reorder_level: Number(val("f-reorder_level") || 10),
     reorder_quantity: Number(val("f-reorder_quantity") || 50),
     unit: val("f-unit") || "pcs",
+    hsn_code: val("f-hsn_code"),
+    gst_rate: Number(val("f-gst_rate") || 0),
   };
 
   if (!data.name || !data.sku) {
@@ -725,6 +728,7 @@ async function loadSaleProducts(search) {
 async function openNewSale() {
   saleItems = [];
   document.getElementById("sale-customer").value = "";
+  document.getElementById("sale-gstin").value = "";
   document.getElementById("sale-email").value = "";
   document.getElementById("sale-payment").value = "cash";
   document.getElementById("sale-discount").value = "0";
@@ -804,6 +808,7 @@ async function submitSale() {
   const data = {
     customer_name: val("sale-customer"),
     customer_email: val("sale-email"),
+    customer_gstin: val("sale-gstin"),
     payment_method: val("sale-payment"),
     discount: parseFloat(val("sale-discount")) || 0,
     notes: val("sale-notes"),
@@ -1060,3 +1065,19 @@ document.addEventListener("DOMContentLoaded", () => {
 
   checkAuth();
 });
+
+async function openBusinessDetails() {
+  const b = await api("/settings");
+  ["name", "address", "gstin", "phone"].forEach(k => document.getElementById(`biz-${k}`).value = b[`business_${k}`] || "");
+  openModal("business-modal");
+}
+
+async function saveBusinessDetails() {
+  const body = {};
+  ["name", "address", "gstin", "phone"].forEach(k => body[`business_${k}`] = val(`biz-${k}`));
+  try {
+    await api("/settings", { method: "PUT", body: JSON.stringify(body) });
+    toast("Business details saved", "success");
+    closeModal("business-modal");
+  } catch (e) { toast(e.message, "error"); }
+}
