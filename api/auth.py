@@ -1,78 +1,128 @@
 """
-auth.py — single-admin session login.
+auth.py — session login: one owner account from the environment
+(ADMIN_USERNAME / ADMIN_PASSWORD, so you can never be locked out) plus
+staff accounts stored in the `users` table with hashed passwords.
 
-InvenTrack originally shipped with every /api/* route wide open: anyone
-with the URL could read or rewrite the entire inventory, no login of
-any kind. This is the minimum fix for that — not a full user-accounts
-system with roles/permissions, just enough that the app actually has a
-door with a lock on it.
-
-The session is Flask's built-in signed-cookie session (keyed off
-Config.SECRET_KEY, already present in config.py but previously unused).
-That means it needs no server-side session storage, which is exactly
-what you want on Vercel's serverless functions — no per-instance state
-to lose between cold starts.
-
-If this ever needs more than one login (multiple staff accounts, roles,
-etc.), replace ADMIN_USERNAME/ADMIN_PASSWORD with a real `users` table
-and hash passwords with werkzeug.security.generate_password_hash.
+Staff can look around and ring up sales. Everything else is owner-only,
+enforced here on the server, not just hidden in the page.
 """
 
 import hmac
-from flask import Blueprint, session, request, jsonify, current_app
+import re
+
+import psycopg2.errors
+from flask import Blueprint, current_app, jsonify, request, session
+from werkzeug.security import check_password_hash, generate_password_hash
+
+from database import execute_query
 
 auth_bp = Blueprint("auth", __name__, url_prefix="/api/auth")
+users_bp = Blueprint("users", __name__, url_prefix="/api/users")
 
-# Routes that must stay reachable without a session — the login
-# endpoint itself, the logout endpoint (so a stale session can always
-# be cleared client-side), the "am I logged in" check the frontend
-# polls on load, and the health check (uptime monitors won't have a
-# session cookie). Every other /api/* route requires login — see the
-# before_request hook in app.py.
+# Reachable without a session: login, logout, the "am I logged in" check, health.
 OPEN_PATHS = {"/api/health", "/api/auth/login", "/api/auth/logout", "/api/auth/me"}
 
 
-def _check_credentials(username, password):
-    if not username or not password:
+def _json(ok, message, data=None, status=200):
+    return jsonify({"success": ok, "message": message, "data": data}), status
+
+
+def staff_allowed(method, path):
+    if path.startswith("/api/users"):
         return False
-    expected_user = current_app.config["ADMIN_USERNAME"]
-    expected_pass = current_app.config["ADMIN_PASSWORD"]
-    # hmac.compare_digest instead of == so a mistyped password can't be
-    # brute-forced faster by timing how quickly the comparison fails.
-    valid_user = hmac.compare_digest(username, expected_user)
-    valid_pass = hmac.compare_digest(password, expected_pass)
-    return valid_user and valid_pass
+    if method == "GET":
+        return True
+    return path.startswith("/api/auth/") or (method, path) == ("POST", "/api/sales")
+
+
+def _authenticate(username, password):
+    """Returns (role, user_id, name) or None."""
+    if not username or not password:
+        return None
+    cfg = current_app.config
+    # compare_digest on bytes: constant time, and safe for non-ASCII input
+    if hmac.compare_digest(username.encode(), cfg["ADMIN_USERNAME"].encode()) & \
+            hmac.compare_digest(password.encode(), cfg["ADMIN_PASSWORD"].encode()):
+        return "owner", None, username
+    rows = execute_query(
+        "SELECT id, username, password_hash, role FROM users "
+        "WHERE lower(username) = lower(%s) AND is_active", (username,), fetch=True)
+    if rows and check_password_hash(rows[0]["password_hash"], password):
+        return rows[0]["role"], rows[0]["id"], rows[0]["username"]
+    return None
 
 
 @auth_bp.route("/login", methods=["POST"])
 def login():
     data = request.get_json(silent=True) or {}
-    username = (data.get("username") or "").strip()
-    password = data.get("password") or ""
-
-    if _check_credentials(username, password):
-        session.clear()
-        session["logged_in"] = True
-        session["username"] = username
-        session.permanent = True
-        return jsonify({"success": True, "message": "Logged in", "data": {"username": username}}), 200
-
-    return jsonify({"success": False, "message": "Invalid username or password", "data": None}), 401
+    found = _authenticate((data.get("username") or "").strip(), data.get("password") or "")
+    if not found:
+        return _json(False, "Invalid username or password", status=401)
+    role, uid, name = found
+    session.clear()
+    session.update(logged_in=True, username=name, role=role, uid=uid)
+    session.permanent = True
+    return _json(True, "Logged in", {"username": name, "role": role})
 
 
 @auth_bp.route("/logout", methods=["POST"])
 def logout():
     session.clear()
-    return jsonify({"success": True, "message": "Logged out", "data": None}), 200
+    return _json(True, "Logged out")
 
 
 @auth_bp.route("/me", methods=["GET"])
 def me():
-    """Always 200 (even when logged out) — the frontend polls this on
-    every load to decide whether to show the login screen, and treating
-    'not logged in' as a request failure would just add noise."""
+    """Always 200: the page polls this on load to decide whether to show the login screen."""
     if session.get("logged_in"):
-        payload = {"authenticated": True, "username": session.get("username")}
-    else:
-        payload = {"authenticated": False, "username": None}
-    return jsonify({"success": True, "message": "OK", "data": payload}), 200
+        # sessions made before staff accounts existed belonged to the owner
+        return _json(True, "OK", {"authenticated": True, "username": session.get("username"),
+                                  "role": session.get("role", "owner")})
+    return _json(True, "OK", {"authenticated": False, "username": None, "role": None})
+
+
+# ── Staff management (owners only — see staff_allowed) ──────────────
+
+@users_bp.route("", methods=["GET"])
+def list_users():
+    return _json(True, "OK", execute_query(
+        "SELECT id, username, role, is_active FROM users ORDER BY lower(username)", fetch=True))
+
+
+@users_bp.route("", methods=["POST"])
+def create_user():
+    d = request.get_json(silent=True) or {}
+    username, password, role = (d.get("username") or "").strip(), d.get("password") or "", d.get("role", "staff")
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{3,30}", username):
+        return _json(False, "Username: 3 to 30 letters, digits, dots, dashes or underscores", status=400)
+    if len(password) < 6:
+        return _json(False, "Password must be at least 6 characters", status=400)
+    if role not in ("owner", "staff"):
+        return _json(False, "Role must be owner or staff", status=400)
+    if username.lower() == current_app.config["ADMIN_USERNAME"].lower():
+        return _json(False, "That username is taken", status=400)
+    try:
+        execute_query("INSERT INTO users (username, password_hash, role) VALUES (%s, %s, %s)",
+                      (username, generate_password_hash(password), role))
+    except psycopg2.errors.UniqueViolation:
+        return _json(False, "That username is taken", status=400)
+    return _json(True, "Account created", status=201)
+
+
+@users_bp.route("/<int:user_id>", methods=["PATCH"])
+def update_user(user_id):
+    d = request.get_json(silent=True) or {}
+    sets, params = [], []
+    if d.get("password"):
+        if len(d["password"]) < 6:
+            return _json(False, "Password must be at least 6 characters", status=400)
+        sets.append("password_hash = %s")
+        params.append(generate_password_hash(d["password"]))
+    if "is_active" in d:
+        sets.append("is_active = %s")
+        params.append(bool(d["is_active"]))
+    if not sets:
+        return _json(False, "Nothing to change", status=400)
+    if not execute_query(f"UPDATE users SET {', '.join(sets)} WHERE id = %s", (*params, user_id)):
+        return _json(False, "User not found", status=404)
+    return _json(True, "Account updated")

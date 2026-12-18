@@ -354,6 +354,7 @@
           </div>
           <div class="flex gap-2">
           <button class="btn btn-secondary" onclick="openBusinessDetails()">Business details</button>
+          <button class="btn btn-secondary" onclick="openStaff()">Staff</button>
           <button class="btn btn-primary" onclick="openNewSale()">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
             Record Sale
@@ -578,6 +579,26 @@
             <button class="btn btn-primary" type="button" onclick="submitSupplierForm()">Save Supplier</button>
           </div>
         </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Staff Modal -->
+  <div class="modal-overlay" id="staff-modal">
+    <div class="modal" style="max-width:460px">
+      <div class="modal-header">
+        <h3>Staff Accounts</h3>
+        <button class="modal-close" onclick="closeModal('staff-modal')">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="text-muted" style="font-size:.85rem;margin-bottom:12px">Staff can view everything and record sales. Only owners can edit, delete, adjust stock, cancel sales or see profit.</p>
+        <div id="staff-list"></div>
+        <div class="flex gap-2" style="margin-top:14px;flex-wrap:wrap">
+          <input type="text" id="st-username" placeholder="Username" style="flex:1;min-width:110px" />
+          <input type="password" id="st-password" placeholder="Password (6+)" style="flex:1;min-width:110px" />
+          <select id="st-role"><option value="staff">Staff</option><option value="owner">Owner</option></select>
+          <button class="btn btn-primary" type="button" onclick="addStaff()">Add</button>
+        </div>
       </div>
     </div>
   </div>

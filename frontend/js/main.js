@@ -999,7 +999,7 @@ async function checkAuth() {
     const res = await fetch(`${API_BASE}/auth/me`);
     const json = await res.json();
     if (json.data?.authenticated) {
-      document.getElementById("sidebar-user").textContent = json.data.username || "";
+      applyRole(json.data);
       hideLoginScreen();
       initApp();
     } else {
@@ -1031,7 +1031,7 @@ async function submitLogin() {
     });
     const json = await res.json();
     if (json.success) {
-      document.getElementById("sidebar-user").textContent = json.data.username || "";
+      applyRole(json.data);
       hideLoginScreen();
       initApp();
     } else {
@@ -1080,4 +1080,44 @@ async function saveBusinessDetails() {
     toast("Business details saved", "success");
     closeModal("business-modal");
   } catch (e) { toast(e.message, "error"); }
+}
+
+function applyRole(user) {
+  document.getElementById("sidebar-user").textContent = (user.username || "") + (user.role === "staff" ? " (staff)" : "");
+  document.body.dataset.role = user.role || "owner"; // CSS hides owner-only buttons from staff
+}
+
+async function openStaff() {
+  const users = await api("/users");
+  document.getElementById("staff-list").innerHTML = users.length ? users.map(u => `
+    <div class="flex gap-2" style="justify-content:space-between;align-items:center;margin-bottom:8px">
+      <span>${escHtml(u.username)} <small class="text-muted">${u.role}${u.is_active ? "" : " · disabled"}</small></span>
+      <span class="flex gap-2">
+        <button class="btn btn-sm btn-secondary" onclick="resetStaffPassword(${u.id})">New password</button>
+        <button class="btn btn-sm btn-secondary" onclick="setStaffActive(${u.id}, ${!u.is_active})">${u.is_active ? "Disable" : "Enable"}</button>
+      </span>
+    </div>`).join("") : '<p class="text-muted">No staff accounts yet.</p>';
+  openModal("staff-modal");
+}
+
+async function staffCall(path, method, body, done) {
+  try {
+    await api(path, { method, body: JSON.stringify(body) });
+    toast(done, "success");
+    openStaff();
+  } catch (e) { toast(e.message, "error"); }
+}
+
+function addStaff() {
+  staffCall("/users", "POST", { username: val("st-username"), password: val("st-password"), role: val("st-role") }, "Account created");
+  document.getElementById("st-password").value = "";
+}
+
+function resetStaffPassword(id) {
+  const password = prompt("New password (6 or more characters):");
+  if (password) staffCall(`/users/${id}`, "PATCH", { password }, "Password changed");
+}
+
+function setStaffActive(id, active) {
+  staffCall(`/users/${id}`, "PATCH", { is_active: active }, active ? "Account enabled" : "Account disabled");
 }

@@ -172,3 +172,7 @@ ALTER TABLE sale_items ADD COLUMN IF NOT EXISTS gst_rate DECIMAL(5,2) NOT NULL D
 ALTER TABLE sales ADD COLUMN IF NOT EXISTS customer_gstin VARCHAR(15);
 CREATE TABLE IF NOT EXISTS invoice_counters (fy VARCHAR(5) PRIMARY KEY, last_no INT NOT NULL);
 CREATE TABLE IF NOT EXISTS settings (key VARCHAR(40) PRIMARY KEY, value TEXT NOT NULL DEFAULT '');
+
+-- Staff accounts (the app also applies this itself on startup)
+CREATE TABLE IF NOT EXISTS users (id SERIAL PRIMARY KEY, username VARCHAR(30) NOT NULL, password_hash TEXT NOT NULL, role VARCHAR(10) NOT NULL DEFAULT 'staff' CHECK (role IN ('owner','staff')), is_active BOOLEAN NOT NULL DEFAULT TRUE, created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE UNIQUE INDEX IF NOT EXISTS users_username_key ON users (lower(username));

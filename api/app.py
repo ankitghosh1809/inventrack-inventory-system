@@ -21,8 +21,8 @@ import psycopg2
 import models
 from config import Config
 from invoice import render_invoice
-from auth import auth_bp, OPEN_PATHS
-from database import get_connection, ensure_schema
+from auth import auth_bp, users_bp, OPEN_PATHS, staff_allowed
+from database import get_connection, ensure_schema, execute_query
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 FRONTEND_DIR = os.path.join(BASE_DIR, "..", "frontend")
@@ -38,6 +38,7 @@ def close_db(_):
 
 
 app.register_blueprint(auth_bp)
+app.register_blueprint(users_bp)
 
 
 # ─────────────────────────────────────────────
@@ -54,6 +55,12 @@ def require_login():
     if request.path.startswith("/api/") and request.path not in OPEN_PATHS:
         if not session.get("logged_in"):
             return error("Login required", 401)
+        uid = session.get("uid")
+        if uid and not execute_query("SELECT 1 FROM users WHERE id = %s AND is_active", (uid,), fetch=True):
+            session.clear()  # account switched off: out straight away
+            return error("Login required", 401)
+        if session.get("role", "owner") != "owner" and not staff_allowed(request.method, request.path):
+            return error("This needs an owner account", 403)
 
 
 # ─────────────────────────────────────────────
@@ -168,6 +175,8 @@ def dashboard():
     summary["sales_chart"] = models.get_sales_chart_data(chart_days)
     summary["top_products"] = models.get_top_selling_products(5)
     summary["category_stock"] = models.get_category_stock_value()
+    if session.get("role", "owner") != "owner":
+        summary.pop("month_profit", None)  # profit is for owners
     return success(summary)
 
 

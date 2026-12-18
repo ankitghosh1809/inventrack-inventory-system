@@ -763,3 +763,9 @@ canvas { max-width: 100%; }
   border-radius: var(--radius);
   margin-bottom: 12px;
 }
+
+/* Owner-only controls are hidden from staff (the server refuses them too) */
+body[data-role="staff"] :is([onclick^="openAddProduct"], [onclick^="openEditProduct"], [onclick^="deleteProduct"],
+  [onclick^="openStockAdjust"], [onclick^="openAddSupplier"], [onclick^="openEditSupplier"], [onclick^="deleteSupplier"],
+  [onclick^="setSaleStatus"], [onclick^="openBusinessDetails"], [onclick^="openStaff"]),
+body[data-role="staff"] .stat-card:has(#stat-month-profit) { display: none !important; }

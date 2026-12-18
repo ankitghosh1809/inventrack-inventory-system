@@ -68,6 +68,22 @@ class ApiTest(unittest.TestCase):
         self.assertIn("IGST", self.c.get(f"/api/sales/{other['sale_id']}/invoice").get_data(as_text=True))
         self.assertEqual(self.sell(1, customer_gstin="BAD").status_code, 400)
 
+    def test_staff_can_sell_but_not_manage(self):
+        name = f"Riya{os.getpid()}"
+        self.c.post("/api/users", json={"username": name, "password": "secret1", "role": "staff"})
+        staff = app.test_client()
+        self.assertEqual(staff.post("/api/auth/login", json={"username": name.lower(), "password": "secret1"}).status_code, 200)
+        self.assertNotIn("month_profit", staff.get("/api/dashboard").json["data"])
+        sale = staff.post("/api/sales", json={"items": [{"product_id": 1, "quantity": 1}]})
+        self.assertEqual(sale.status_code, 201)
+        for call in (staff.delete("/api/products/2"), staff.get("/api/users"), staff.put("/api/settings", json={}),
+                     staff.patch("/api/products/2/stock", json={"quantity_change": 1})):
+            self.assertEqual(call.status_code, 403)
+        self.assertEqual(self.c.get(f"/api/sales/{sale.json['data']['sale_id']}").json["data"]["created_by"], name)
+        uid = [u for u in self.c.get("/api/users").json["data"] if u["username"] == name][0]["id"]
+        self.c.patch(f"/api/users/{uid}", json={"is_active": False})
+        self.assertEqual(staff.get("/api/products").status_code, 401)
+
     def test_damage_removes_stock(self):
         before = self.stock(4)
         self.c.patch("/api/products/4/stock", json={"quantity_change": 5, "movement_type": "damage"})
