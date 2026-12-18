@@ -26,3 +26,21 @@ def execute_query(query, params=None, fetch=False):
             row = cur.fetchone()
             return list(row.values())[0] if row else cur.rowcount
         return cur.rowcount
+
+
+_upgraded = False
+
+
+def ensure_schema():
+    """Idempotent upgrades, so deploying new code never needs a manual migration."""
+    global _upgraded
+    if _upgraded:
+        return
+    execute_query("ALTER TABLE sale_items ADD COLUMN IF NOT EXISTS cost_price DECIMAL(10,2)")
+    execute_query("ALTER TABLE stock_movements ADD COLUMN IF NOT EXISTS unit_cost DECIMAL(10,2)")
+    # sales made before this upgrade get today's cost, the best figure available
+    execute_query(
+        "UPDATE sale_items si SET cost_price = p.unit_price FROM products p "
+        "WHERE si.product_id = p.id AND si.cost_price IS NULL"
+    )
+    _upgraded = True

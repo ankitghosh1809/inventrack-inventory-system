@@ -73,6 +73,7 @@ CREATE TABLE IF NOT EXISTS sale_items (
     quantity    INT            NOT NULL,
     unit_price  DECIMAL(10,2)  NOT NULL,
     total_price DECIMAL(10,2)  NOT NULL,
+    cost_price  DECIMAL(10,2),
     FOREIGN KEY (sale_id)    REFERENCES sales(id)    ON DELETE CASCADE,
     FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE RESTRICT
 );
@@ -84,6 +85,7 @@ CREATE TABLE IF NOT EXISTS stock_movements (
                     CHECK (movement_type IN ('purchase', 'sale', 'adjustment', 'return', 'damage')),
     quantity_change INT         NOT NULL,
     quantity_after  INT         NOT NULL,
+    unit_cost       DECIMAL(10,2),
     reference_id    INT,
     notes           TEXT,
     created_by      VARCHAR(80) DEFAULT 'system',

@@ -267,11 +267,15 @@ def update_product(product_id, data):
     )
 
 
-def adjust_stock(product_id, quantity_change, movement_type="adjustment", notes=None, created_by="system"):
+def adjust_stock(product_id, quantity_change, movement_type="adjustment", notes=None, created_by="system", unit_cost=None):
     """Manually increase or decrease stock (quantity_change can be
     negative). Row-locks the product for the read-modify-write so two
     concurrent adjustments on the same product can't race each other
     the same way create_sale's could — see create_sale's docstring."""
+    if quantity_change == 0:
+        raise ValueError("Quantity must not be zero")
+    if movement_type != "purchase":
+        unit_cost = None
     signs = {"purchase": 1, "return": 1, "damage": -1, "adjustment": 0}
     if movement_type not in signs:
         raise ValueError("Unknown movement type")
@@ -289,14 +293,22 @@ def adjust_stock(product_id, quantity_change, movement_type="adjustment", notes=
         if new_stock < 0:
             raise ValueError("Adjustment would result in negative stock")
 
+        new_cost = product["unit_price"]
+        if unit_cost is not None:  # average cost of what is on the shelf plus what just arrived
+            unit_cost = Decimal(str(unit_cost))
+            if unit_cost < 0:
+                raise ValueError("Cost must not be negative")
+            held = max(product["quantity_in_stock"], 0)
+            new_cost = ((held * new_cost + quantity_change * unit_cost) / (held + quantity_change)).quantize(Decimal("0.01"))
+
         cur.execute(
-            "UPDATE products SET quantity_in_stock = %s WHERE id = %s",
-            (new_stock, product_id),
+            "UPDATE products SET quantity_in_stock = %s, unit_price = %s WHERE id = %s",
+            (new_stock, new_cost, product_id),
         )
         _log_stock_movement_tx(
             cur, product_id=product_id, movement_type=movement_type,
             quantity_change=quantity_change, quantity_after=new_stock,
-            notes=notes, created_by=created_by,
+            notes=notes, created_by=created_by, unit_cost=unit_cost,
         )
 
         conn.commit()
@@ -429,9 +441,10 @@ def create_sale(sale_data, items, created_by="system"):
         for item in items:
             item_total = item["quantity"] * item["unit_price"]
             cur.execute(
-                """INSERT INTO sale_items (sale_id, product_id, quantity, unit_price, total_price)
-                   VALUES (%s, %s, %s, %s, %s)""",
-                (sale_id, item["product_id"], item["quantity"], item["unit_price"], item_total),
+                """INSERT INTO sale_items (sale_id, product_id, quantity, unit_price, total_price, cost_price)
+                   VALUES (%s, %s, %s, %s, %s, %s)""",
+                (sale_id, item["product_id"], item["quantity"], item["unit_price"], item_total,
+                 products[item["product_id"]]["unit_price"]),  # cost at the time of sale
             )
 
         for product_id, needed in qty_by_product.items():
@@ -599,7 +612,19 @@ def get_dashboard_summary():
         fetch=True,
     )[0]["revenue"]
 
+    # Profit this month = money taken minus what the goods cost when they were sold
+    month_profit = execute_query(
+        """SELECT COALESCE(SUM(s.final_amount), 0) - COALESCE(SUM(c.cost), 0) AS profit
+           FROM sales s
+           LEFT JOIN (SELECT sale_id, SUM(quantity * cost_price) AS cost FROM sale_items GROUP BY sale_id) c
+                  ON c.sale_id = s.id
+           WHERE DATE_TRUNC('month', s.created_at + INTERVAL '330 minutes') = DATE_TRUNC('month', NOW() AT TIME ZONE 'Asia/Kolkata')
+             AND s.status = 'completed'""",
+        fetch=True,
+    )[0]["profit"]
+
     return {
+        "month_profit": float(month_profit),
         "total_products": total_products,
         "low_stock_count": low_stock_count,
         "out_of_stock": out_of_stock,
@@ -661,10 +686,10 @@ def get_category_stock_value():
 # ─────────────────────────────────────────────
 
 def _log_stock_movement_tx(cur, product_id, movement_type, quantity_change, quantity_after,
-                            reference_id=None, notes=None, created_by="system"):
+                            reference_id=None, notes=None, created_by="system", unit_cost=None):
     cur.execute(
         """INSERT INTO stock_movements
-           (product_id, movement_type, quantity_change, quantity_after, reference_id, notes, created_by)
-           VALUES (%s, %s, %s, %s, %s, %s, %s)""",
-        (product_id, movement_type, quantity_change, quantity_after, reference_id, notes, created_by),
+           (product_id, movement_type, quantity_change, quantity_after, reference_id, notes, created_by, unit_cost)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
+        (product_id, movement_type, quantity_change, quantity_after, reference_id, notes, created_by, unit_cost),
     )

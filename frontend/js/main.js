@@ -130,6 +130,7 @@ function renderStats(data) {
   document.getElementById("stat-alerts").textContent = data.alert_count;
   document.getElementById("stat-today-rev").textContent = fmt(data.today_revenue);
   document.getElementById("stat-month-rev").textContent = fmt(data.month_revenue);
+  document.getElementById("stat-month-profit").textContent = fmt(data.month_profit);
 
   // Update sidebar badge
   state.alertCount = data.alert_count;
@@ -291,6 +292,7 @@ function renderProductsTable(products) {
       <td class="text-right mono text-muted">${p.reorder_level}</td>
       <td>
         <div class="flex gap-2">
+          <button class="btn btn-sm btn-primary" onclick="openStockAdjust(${p.id}, 'purchase')">Receive</button>
           <button class="btn btn-sm btn-secondary" onclick="openStockAdjust(${p.id})">Adjust</button>
           <button class="btn btn-sm btn-secondary" onclick="openEditProduct(${p.id})">Edit</button>
           <button class="btn btn-sm btn-danger" onclick="deleteProduct(${p.id})">Del</button>
@@ -578,12 +580,19 @@ async function deleteProduct(id) {
 // STOCK ADJUSTMENT MODAL
 // ─────────────────────────────────────────────
 
-function openStockAdjust(productId) {
+function toggleCostField() {
+  document.getElementById("adj-cost-group").style.display =
+    document.getElementById("adj-type").value === "purchase" ? "" : "none";
+}
+
+function openStockAdjust(productId, type = "adjustment") {
   const p = state.productRows.find(row => row.id === productId);
   document.getElementById("adj-product-name").textContent = p.name;
   document.getElementById("adj-current-stock").textContent = p.quantity_in_stock;
   document.getElementById("adj-quantity").value = "";
-  document.getElementById("adj-type").value = "adjustment";
+  document.getElementById("adj-type").value = type;
+  document.getElementById("adj-cost").value = type === "purchase" ? p.unit_price : "";
+  toggleCostField();
   document.getElementById("adj-notes").value = "";
   document.getElementById("adj-form").dataset.id = productId;
   openModal("adjust-modal");
@@ -598,6 +607,7 @@ async function submitStockAdjust() {
   const quantity = Number(document.getElementById("adj-quantity").value);
   const type = document.getElementById("adj-type").value;
   const notes = document.getElementById("adj-notes").value;
+  const cost = document.getElementById("adj-cost").value;
 
   if (!Number.isInteger(quantity) || quantity === 0) {
     toast("Enter a non-zero quantity", "warning");
@@ -608,7 +618,7 @@ async function submitStockAdjust() {
   try {
     const res = await api(`/products/${id}/stock`, {
       method: "PATCH",
-      body: JSON.stringify({ quantity_change: quantity, movement_type: type, notes }),
+      body: JSON.stringify({ quantity_change: quantity, movement_type: type, notes, unit_cost: type === "purchase" && cost !== "" ? Number(cost) : undefined }),
     });
     toast(`Stock updated. New level: ${res.new_stock}`, "success");
     closeModal("adjust-modal");

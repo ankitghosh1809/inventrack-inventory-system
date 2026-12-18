@@ -165,6 +165,16 @@
               <div class="stat-value" id="stat-month-rev">—</div>
             </div>
           </div>
+
+          <div class="stat-card">
+            <div class="stat-icon green">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 17 9 11 13 15 21 7"/><polyline points="15 7 21 7 21 13"/></svg>
+            </div>
+            <div class="stat-info">
+              <div class="stat-label">Monthly Profit</div>
+              <div class="stat-value" id="stat-month-profit">—</div>
+            </div>
+          </div>
         </div>
 
         <!-- Charts row -->
@@ -486,12 +496,17 @@
             </div>
             <div class="form-group">
               <label>Movement Type</label>
-              <select id="adj-type">
+              <select id="adj-type" onchange="toggleCostField()">
                 <option value="adjustment">Manual Adjustment</option>
                 <option value="purchase">Purchase / Restock</option>
                 <option value="return">Customer Return</option>
                 <option value="damage">Damaged / Written Off</option>
               </select>
+            </div>
+            <div class="form-group" id="adj-cost-group" style="display:none">
+              <label>Cost per Unit (₹)</label>
+              <input type="number" id="adj-cost" min="0" step="0.01" placeholder="What you paid the supplier" />
+              <small class="text-muted">Updates the product's average cost, which profit is based on.</small>
             </div>
             <div class="form-group">
               <label>Notes</label>

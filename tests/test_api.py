@@ -43,6 +43,16 @@ class ApiTest(unittest.TestCase):
         product = {"name": "X", "sku": "FRAC-1", "unit_price": 1, "selling_price": 2, "quantity_in_stock": 1.9}
         self.assertEqual(self.c.post("/api/products", json=product).status_code, 400)
 
+    def test_receiving_stock_averages_cost_and_profit_uses_it(self):
+        product = self.c.get("/api/products/1").json["data"]
+        held, cost = product["quantity_in_stock"], float(product["unit_price"])
+        self.c.patch("/api/products/1/stock", json={"quantity_change": held, "movement_type": "purchase", "unit_cost": cost + 100})
+        self.assertAlmostEqual(float(self.c.get("/api/products/1").json["data"]["unit_price"]), cost + 50, places=1)
+        before = self.c.get("/api/dashboard").json["data"]["month_profit"]
+        self.sell(1)
+        after = self.c.get("/api/dashboard").json["data"]["month_profit"]
+        self.assertAlmostEqual(after - before, 599 - (cost + 50), places=1)
+
     def test_damage_removes_stock(self):
         before = self.stock(4)
         self.c.patch("/api/products/4/stock", json={"quantity_change": 5, "movement_type": "damage"})

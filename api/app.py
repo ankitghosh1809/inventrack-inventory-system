@@ -21,7 +21,7 @@ import psycopg2
 import models
 from config import Config
 from auth import auth_bp, OPEN_PATHS
-from database import get_connection
+from database import get_connection, ensure_schema
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 FRONTEND_DIR = os.path.join(BASE_DIR, "..", "frontend")
@@ -140,6 +140,12 @@ def serve_app():
 # ─────────────────────────────────────────────
 # DASHBOARD
 # ─────────────────────────────────────────────
+
+@app.before_request
+def upgrade_schema():
+    if request.path.startswith("/api/") and request.path != "/api/health":
+        ensure_schema()
+
 
 @app.route("/api/dashboard", methods=["GET"])
 def dashboard():
@@ -349,6 +355,8 @@ def adjust_stock(product_id):
 
     try:
         quantity_change = whole(data["quantity_change"], "quantity_change")
+        cost = data.get("unit_cost")
+        unit_cost = None if cost in (None, "") else to_number(cost, "unit_cost")
     except ValueError as e:
         return error(str(e))
 
@@ -359,6 +367,7 @@ def adjust_stock(product_id):
             data.get("movement_type", "adjustment"),
             data.get("notes"),
             created_by=session.get("username", "system"),
+            unit_cost=unit_cost,
         )
         return success({"new_stock": new_stock}, "Stock adjusted")
     except ValueError as e:
