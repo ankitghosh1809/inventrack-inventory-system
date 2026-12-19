@@ -148,6 +148,15 @@ class ApiTest(unittest.TestCase):
         right = bot.post("/api/auth/login", json={"username": "admin", "password": "test"}, headers=ip)
         self.assertEqual(right.status_code, 429)  # locked, even with the right password
 
+    def test_barcodes_are_searchable_and_unique(self):
+        code = f"89{os.getpid():011d}"
+        base = {"name": f"Scan Me {code}", "unit_price": 1, "selling_price": 2}
+        self.assertIn(self.c.post("/api/products", json={**base, "sku": f"BC-{code}", "barcode": code}).status_code, (200, 201))
+        found = self.c.get(f"/api/products?search={code}").json["data"]["products"]
+        self.assertEqual([p["barcode"] for p in found], [code])
+        again = self.c.post("/api/products", json={**base, "sku": f"BC2-{code}", "barcode": code})
+        self.assertEqual(again.status_code, 400)
+
     def test_damage_removes_stock(self):
         before = self.stock(4)
         self.c.patch("/api/products/4/stock", json={"quantity_change": 5, "movement_type": "damage"})

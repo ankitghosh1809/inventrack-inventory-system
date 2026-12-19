@@ -62,6 +62,8 @@ def ensure_schema():
             'CREATE TABLE IF NOT EXISTS credit_counters (fy VARCHAR(5) PRIMARY KEY, last_no INT NOT NULL)',
             'CREATE TABLE IF NOT EXISTS credit_notes (id SERIAL PRIMARY KEY, sale_id INT NOT NULL REFERENCES sales(id), note_number VARCHAR(16) NOT NULL UNIQUE, refund_amount DECIMAL(12,2) NOT NULL, items JSONB NOT NULL, created_by VARCHAR(100), created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)',
             'CREATE TABLE IF NOT EXISTS login_attempts (id SERIAL PRIMARY KEY, username VARCHAR(100) NOT NULL, ip VARCHAR(64) NOT NULL, attempted_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)',
+            'ALTER TABLE products ADD COLUMN IF NOT EXISTS barcode VARCHAR(40)',
+            'CREATE UNIQUE INDEX IF NOT EXISTS products_barcode_key ON products (barcode) WHERE is_active AND barcode IS NOT NULL',
         ):
             cur.execute(statement)
     _upgraded = True

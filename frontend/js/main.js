@@ -515,7 +515,7 @@ function populateProductForm(product, categories, suppliers) {
     suppliers.map(s => `<option value="${s.id}" ${product?.supplier_id === s.id ? "selected" : ""}>${escHtml(s.name)}</option>`).join("");
 
   const fields = ["name", "sku", "description", "unit_price", "selling_price",
-    "quantity_in_stock", "reorder_level", "reorder_quantity", "unit", "hsn_code", "gst_rate"];
+    "quantity_in_stock", "reorder_level", "reorder_quantity", "unit", "hsn_code", "gst_rate", "barcode"];
   fields.forEach(f => {
     const el = document.getElementById(`f-${f}`);
     if (el) el.value = product ? (product[f] ?? "") : (f === "unit" ? "pcs" : "");
@@ -547,6 +547,7 @@ async function submitProductForm() {
     reorder_quantity: Number(val("f-reorder_quantity") || 50),
     unit: val("f-unit") || "pcs",
     hsn_code: val("f-hsn_code"),
+    barcode: val("f-barcode"),
     gst_rate: Number(val("f-gst_rate") || 0),
   };
 
@@ -720,11 +721,16 @@ async function deleteSupplier(id) {
 
 let saleItems = [];
 
+let saleSearchTimer = null;
+let saleSearchSeq = 0;
+
 async function loadSaleProducts(search) {
+  const mine = ++saleSearchSeq;
   const data = await api(`/products?${new URLSearchParams({ per_page: 100, search })}`);
+  if (mine !== saleSearchSeq) return; // a newer search is already on its way
   document.getElementById("sale-product-select").innerHTML =
     `<option value="">— Select Product (${data.total} found) —</option>` +
-    data.products.map(p => `<option value="${p.id}" data-name="${escHtml(p.name)}" data-price="${p.selling_price}" data-stock="${p.quantity_in_stock}">${escHtml(p.name)} (${p.quantity_in_stock} ${escHtml(p.unit)}) — ₹${Number(p.selling_price).toLocaleString("en-IN")}</option>`).join("");
+    data.products.map(p => `<option value="${p.id}" data-name="${escHtml(p.name)}" data-sku="${escHtml((p.sku || "").toLowerCase())}" data-barcode="${escHtml((p.barcode || "").toLowerCase())}" data-price="${p.selling_price}" data-stock="${p.quantity_in_stock}">${escHtml(p.name)} (${p.quantity_in_stock} ${escHtml(p.unit)}) — ₹${Number(p.selling_price).toLocaleString("en-IN")}</option>`).join("");
 }
 
 async function openNewSale() {
@@ -741,6 +747,7 @@ async function openNewSale() {
 
   renderSaleItems();
   openModal("sale-modal");
+  document.getElementById("sale-search").focus(); // ready for the first scan
 }
 
 function addSaleItem() {
@@ -752,9 +759,8 @@ function addSaleItem() {
   if (!Number.isInteger(qty) || qty < 1) return toast("Enter a valid quantity", "warning");
 
   const stock = parseInt(option.dataset.stock);
-  if (qty > stock) return toast(`Only ${stock} units available`, "warning");
-
   const existing = saleItems.find(i => i.product_id == option.value);
+  if ((existing ? existing.quantity : 0) + qty > stock) return toast(`Only ${stock} units available`, "warning");
   if (existing) {
     existing.quantity += qty;
   } else {
@@ -1210,4 +1216,29 @@ async function submitReturn() {
     closeModal("return-modal");
     loadSales();
   } catch (e) { toast(e.message, "error"); } finally { savingReturn = false; }
+}
+
+function searchSaleProducts(text) {
+  clearTimeout(saleSearchTimer);
+  saleSearchTimer = setTimeout(() => loadSaleProducts(text), 250); // a scanner types fast; wait until it stops
+}
+
+// A scanner types the code and presses Enter: add that product to the sale and get ready for the next scan.
+async function scanSaleProduct(event) {
+  if (event.key !== "Enter") return;
+  event.preventDefault();
+  clearTimeout(saleSearchTimer);
+  const input = event.target;
+  const code = input.value.trim().toLowerCase();
+  if (!code) return;
+  await loadSaleProducts(code);
+  const select = document.getElementById("sale-product-select");
+  const match = [...select.options].find(o => o.value && (o.dataset.barcode === code || o.dataset.sku === code));
+  if (!match) return toast("No exact code match. Pick from the list.", "warning");
+  select.value = match.value;
+  document.getElementById("sale-qty").value = "1";
+  addSaleItem();
+  input.value = "";
+  await loadSaleProducts("");
+  input.focus();
 }

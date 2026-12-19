@@ -335,6 +335,7 @@ def add_product():
         data["selling_price"] = to_number(data["selling_price"], "selling_price")
         check_whole_fields(data)
         check_tax_fields(data)
+        data["barcode"] = str(data.get("barcode") or "").strip() or None
     except ValueError as e:
         return error(str(e))
 
@@ -366,6 +367,7 @@ def update_product(product_id):
         data["selling_price"] = to_number(data["selling_price"], "selling_price")
         check_whole_fields(data)
         check_tax_fields(data)
+        data["barcode"] = str(data.get("barcode") or "").strip() or None
     except ValueError as e:
         return error(str(e))
 

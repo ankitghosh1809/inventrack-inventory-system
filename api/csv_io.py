@@ -5,13 +5,13 @@ import re
 
 from database import execute_query
 
-HEADERS = ["sku", "name", "category", "supplier", "unit_price", "selling_price", "quantity_in_stock",
+HEADERS = ["sku", "name", "barcode", "category", "supplier", "unit_price", "selling_price", "quantity_in_stock",
            "reorder_level", "reorder_quantity", "unit", "hsn_code", "gst_rate"]
 
 # The column names people really use, mapped to ours (our own names work too).
 ALIASES = {
     "sku": ("sku", "code", "item code"), "name": ("name", "product", "product name", "item"),
-    "category": ("category",), "supplier": ("supplier", "vendor"),
+    "barcode": ("barcode", "ean", "upc"), "category": ("category",), "supplier": ("supplier", "vendor"),
     "unit_price": ("unit price", "cost", "cost price", "purchase price"),
     "selling_price": ("selling price", "price", "mrp", "sale price"),
     "quantity_in_stock": ("quantity in stock", "stock", "quantity", "qty", "opening stock"),
@@ -42,7 +42,7 @@ def to_csv(header, rows):
 
 def products_csv():
     rows = execute_query(
-        """SELECT p.sku, p.name, c.name AS category, s.name AS supplier, p.unit_price, p.selling_price,
+        """SELECT p.sku, p.name, p.barcode, c.name AS category, s.name AS supplier, p.unit_price, p.selling_price,
                   p.quantity_in_stock, p.reorder_level, p.reorder_quantity, p.unit, p.hsn_code, p.gst_rate
            FROM products p LEFT JOIN categories c ON c.id = p.category_id
            LEFT JOIN suppliers s ON s.id = p.supplier_id
@@ -127,7 +127,7 @@ def parse_products(text):
                 row["hsn_code"] = get("hsn_code")
             else:
                 problems.append(f"Row {line}: HSN code must be 4 to 8 digits")
-        for field, longest in (("unit", 30), ("category", 100), ("supplier", 200)):
+        for field, longest in (("unit", 30), ("barcode", 40), ("category", 100), ("supplier", 200)):
             if get(field):
                 if len(get(field)) > longest:
                     problems.append(f"Row {line}: {field} is too long")

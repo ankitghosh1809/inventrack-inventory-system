@@ -459,6 +459,10 @@
               <input type="number" id="f-selling_price" min="0" step="0.01" placeholder="0.00" />
             </div>
             <div class="form-group">
+              <label for="f-barcode">Barcode</label>
+              <input type="text" id="f-barcode" maxlength="40" placeholder="Click here, then scan" />
+            </div>
+            <div class="form-group">
               <label for="f-hsn_code">HSN Code</label>
               <input type="text" id="f-hsn_code" maxlength="8" placeholder="e.g. 8471" />
             </div>
@@ -709,7 +713,7 @@
         <!-- Item Adder -->
         <div style="margin:18px 0 10px;font-weight:600;font-size:.9rem">Add Items</div>
         <div style="display:flex;gap:8px;margin-bottom:12px">
-          <input type="text" id="sale-search" placeholder="Name or SKU…" oninput="loadSaleProducts(this.value)" style="width:140px" />
+          <input type="text" id="sale-search" placeholder="Scan or type name / SKU…" oninput="searchSaleProducts(this.value)" onkeydown="scanSaleProduct(event)" autocomplete="off" style="width:170px" />
           <select id="sale-product-select" style="flex:1"><option value="">— Select Product —</option></select>
           <input type="number" id="sale-qty" value="1" min="1" style="width:80px" />
           <button class="btn btn-secondary" onclick="addSaleItem()">Add</button>

@@ -180,8 +180,8 @@ def get_all_products(page=1, per_page=10, search=None, category_id=None, low_sto
     params = []
 
     if search:
-        conditions.append("(p.name ILIKE %s OR p.sku ILIKE %s)")
-        params += [f"%{search}%", f"%{search}%"]
+        conditions.append("(p.name ILIKE %s OR p.sku ILIKE %s OR p.barcode ILIKE %s)")
+        params += [f"%{search}%", f"%{search}%", f"%{search}%"]
 
     if category_id:
         conditions.append("p.category_id = %s")
@@ -234,8 +234,8 @@ def create_product(data, created_by="system"):
         cur.execute(
             """INSERT INTO products
                (name, sku, description, category_id, supplier_id, unit_price,
-                selling_price, quantity_in_stock, reorder_level, reorder_quantity, unit, hsn_code, gst_rate)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+                selling_price, quantity_in_stock, reorder_level, reorder_quantity, unit, hsn_code, gst_rate, barcode)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
             (
                 data["name"],
                 data["sku"],
@@ -250,6 +250,7 @@ def create_product(data, created_by="system"):
                 data.get("unit", "pcs"),
                 data.get("hsn_code"),
                 data.get("gst_rate", 0),
+                data.get("barcode"),
             ),
         )
         product_id = cur.fetchone()["id"]
@@ -280,7 +281,7 @@ def update_product(product_id, data):
     return execute_query(
         """UPDATE products SET name=%s, description=%s, category_id=%s, supplier_id=%s,
            unit_price=%s, selling_price=%s, reorder_level=%s, reorder_quantity=%s,
-           unit=%s, hsn_code=%s, gst_rate=%s, is_active=%s WHERE id=%s""",
+           unit=%s, hsn_code=%s, gst_rate=%s, barcode=%s, is_active=%s WHERE id=%s""",
         (
             data["name"],
             data.get("description"),
@@ -293,6 +294,7 @@ def update_product(product_id, data):
             data.get("unit", "pcs"),
             data.get("hsn_code"),
             data.get("gst_rate", 0),
+            data.get("barcode"),
             data.get("is_active", True),
             product_id,
         ),
