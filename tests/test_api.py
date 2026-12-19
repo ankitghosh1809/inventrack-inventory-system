@@ -76,13 +76,31 @@ class ApiTest(unittest.TestCase):
         self.assertNotIn("month_profit", staff.get("/api/dashboard").json["data"])
         sale = staff.post("/api/sales", json={"items": [{"product_id": 1, "quantity": 1}]})
         self.assertEqual(sale.status_code, 201)
-        for call in (staff.delete("/api/products/2"), staff.get("/api/users"), staff.put("/api/settings", json={}),
+        for call in (staff.delete("/api/products/2"), staff.get("/api/users"), staff.get("/api/export/products.csv"), staff.put("/api/settings", json={}),
                      staff.patch("/api/products/2/stock", json={"quantity_change": 1})):
             self.assertEqual(call.status_code, 403)
         self.assertEqual(self.c.get(f"/api/sales/{sale.json['data']['sale_id']}").json["data"]["created_by"], name)
         uid = [u for u in self.c.get("/api/users").json["data"] if u["username"] == name][0]["id"]
         self.c.patch(f"/api/users/{uid}", json={"is_active": False})
         self.assertEqual(staff.get("/api/products").status_code, 401)
+
+    def test_csv_import_and_export(self):
+        tag = os.getpid()
+        text = f"sku,name,category,Price,cost,qty,gst\nCSV-{tag}-1,=Evil Pen,Cat {tag},\"₹1,299\",800,5,18%\nCSV-{tag}-2,Plain,,50,20,0,0\n"
+        done = self.c.post("/api/import/products", json={"csv": text})
+        self.assertEqual((done.status_code, done.json["data"]["created"]), (200, 2))
+        exported = self.c.get("/api/export/products.csv").get_data(as_text=True)
+        self.assertIn(f"CSV-{tag}-1", exported)
+        self.assertIn("'=Evil Pen", exported)  # a formula typed as a name is defused
+        again = self.c.post("/api/import/products", json={"csv": f"sku,name,selling_price\nCSV-{tag}-1,Renamed,1500\n"})
+        self.assertEqual(again.json["data"]["updated"], 1)
+        item = self.c.get(f"/api/products?search=CSV-{tag}-1").json["data"]["products"][0]
+        self.assertEqual((item["name"], float(item["selling_price"]), item["quantity_in_stock"]), ("Renamed", 1500.0, 5))
+        bad = self.c.post("/api/import/products", json={"csv": f"sku,name,selling_price\nOK-{tag},Fine,10\nBAD-{tag},Broken,abc\n"})
+        self.assertEqual(bad.status_code, 400)
+        self.assertIn("Row 3", bad.json["message"])
+        self.assertEqual(self.c.get(f"/api/products?search=OK-{tag}").json["data"]["products"], [])
+        self.assertEqual(self.c.get("/api/export/sales.csv?from=2020-01-01").status_code, 200)
 
     def test_damage_removes_stock(self):
         before = self.stock(4)

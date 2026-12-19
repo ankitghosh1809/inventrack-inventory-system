@@ -769,3 +769,4 @@ body[data-role="staff"] :is([onclick^="openAddProduct"], [onclick^="openEditProd
   [onclick^="openStockAdjust"], [onclick^="openAddSupplier"], [onclick^="openEditSupplier"], [onclick^="deleteSupplier"],
   [onclick^="setSaleStatus"], [onclick^="openBusinessDetails"], [onclick^="openStaff"]),
 body[data-role="staff"] .stat-card:has(#stat-month-profit) { display: none !important; }
+body[data-role="staff"] .owner-only { display: none !important; }

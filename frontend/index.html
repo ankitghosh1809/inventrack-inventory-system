@@ -236,10 +236,15 @@
             <h2>Products</h2>
             <p>Manage your product catalog and stock levels</p>
           </div>
+          <div class="flex gap-2">
+          <input type="file" id="import-file" accept=".csv,text/csv" hidden onchange="importProducts(this)" />
+          <button class="btn btn-secondary owner-only" onclick="document.getElementById('import-file').click()">Import CSV</button>
+          <a class="btn btn-secondary owner-only" href="/api/export/products.csv">Export CSV</a>
           <button class="btn btn-primary" onclick="openAddProduct()">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
             Add Product
           </button>
+          </div>
         </div>
 
         <div class="filter-bar">
@@ -353,6 +358,9 @@
             <p>Record new sales and view sales history</p>
           </div>
           <div class="flex gap-2">
+          <input type="date" id="exp-from" class="owner-only" title="From date" />
+          <input type="date" id="exp-to" class="owner-only" title="To date" />
+          <button class="btn btn-secondary owner-only" onclick="exportSales()">Export CSV</button>
           <button class="btn btn-secondary" onclick="openBusinessDetails()">Business details</button>
           <button class="btn btn-secondary" onclick="openStaff()">Staff</button>
           <button class="btn btn-primary" onclick="openNewSale()">

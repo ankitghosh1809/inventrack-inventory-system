@@ -723,3 +723,59 @@ def _log_stock_movement_tx(cur, product_id, movement_type, quantity_change, quan
            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
         (product_id, movement_type, quantity_change, quantity_after, reference_id, notes, created_by, unit_cost),
     )
+
+
+def import_products(rows, created_by="system"):
+    """Every row in one transaction: either all of them are imported or none are.
+    New SKUs are created (opening stock is logged as a movement). Existing SKUs get their
+    details updated, but never their stock, which only changes through logged movements."""
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+    try:
+        cur.execute("SELECT id, lower(sku) AS k FROM products")
+        existing = {r["k"]: r["id"] for r in cur.fetchall()}
+        cur.execute("SELECT id, lower(name) AS k FROM categories")
+        categories = {r["k"]: r["id"] for r in cur.fetchall()}
+        cur.execute("SELECT id, lower(name) AS k FROM suppliers")
+        suppliers = {r["k"]: r["id"] for r in cur.fetchall()}
+        created = updated = 0
+        unmatched = set()
+        for row in rows:
+            row = dict(row)
+            line = row.pop("line")
+            category, supplier, stock = row.pop("category", None), row.pop("supplier", None), row.pop("quantity_in_stock", 0)
+            if category:
+                if category.lower() not in categories:
+                    cur.execute("INSERT INTO categories (name) VALUES (%s) RETURNING id", (category,))
+                    categories[category.lower()] = cur.fetchone()["id"]
+                row["category_id"] = categories[category.lower()]
+            if supplier:
+                if supplier.lower() in suppliers:
+                    row["supplier_id"] = suppliers[supplier.lower()]
+                else:
+                    unmatched.add(supplier)
+            product_id = existing.get(row["sku"].lower())
+            if product_id:
+                cols = [c for c in row if c != "sku"]  # column names come from the parser, never from the file
+                cur.execute(f"UPDATE products SET {', '.join(c + ' = %s' for c in cols)}, is_active = TRUE WHERE id = %s",
+                            [row[c] for c in cols] + [product_id])
+                updated += 1
+                continue
+            if "selling_price" not in row:
+                raise ValueError(f"Row {line}: a selling price is required for the new product {row['sku']}")
+            cols = list(row) + ["quantity_in_stock"]
+            cur.execute(f"INSERT INTO products ({', '.join(cols)}) VALUES ({', '.join(['%s'] * len(cols))}) RETURNING id",
+                        [row[c] for c in row] + [stock])
+            product_id = existing[row["sku"].lower()] = cur.fetchone()["id"]
+            if stock:
+                _log_stock_movement_tx(cur, product_id=product_id, movement_type="adjustment", quantity_change=stock,
+                                       quantity_after=stock, notes="Opening stock (CSV import)", created_by=created_by)
+            created += 1
+        conn.commit()
+        return {"created": created, "updated": updated, "unmatched_suppliers": sorted(unmatched)}
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cur.close()
+        conn.close()

@@ -28,7 +28,7 @@ def _json(ok, message, data=None, status=200):
 
 
 def staff_allowed(method, path):
-    if path.startswith("/api/users"):
+    if path.startswith(("/api/users", "/api/export")):
         return False
     if method == "GET":
         return True

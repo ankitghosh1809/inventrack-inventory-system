@@ -1121,3 +1121,22 @@ function resetStaffPassword(id) {
 function setStaffActive(id, active) {
   staffCall(`/users/${id}`, "PATCH", { is_active: active }, active ? "Account enabled" : "Account disabled");
 }
+
+async function importProducts(input) {
+  const file = input.files[0];
+  input.value = ""; // so the same file can be chosen again
+  if (!file) return;
+  try {
+    const r = await api("/import/products", { method: "POST", body: JSON.stringify({ csv: await file.text() }) });
+    const note = r.unmatched_suppliers.length ? ` Suppliers not found: ${r.unmatched_suppliers.join(", ")}.` : "";
+    toast(`Imported: ${r.created} new, ${r.updated} updated.${note}`, "success");
+    loadProducts();
+  } catch (e) {
+    alert(e.message); // lists the rows to fix
+  }
+}
+
+function exportSales() {
+  const range = new URLSearchParams({ from: val("exp-from"), to: val("exp-to") });
+  window.location.href = `${API_BASE}/export/sales.csv?${range}`;
+}

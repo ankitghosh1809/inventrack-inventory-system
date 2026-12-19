@@ -15,12 +15,13 @@ On Vercel, vercel.json serves frontend/ separately and this app only
 ever handles /api/*, so the static config below is simply unused there.
 """
 
-from flask import Flask, jsonify, request, session, g, send_from_directory
+from flask import Flask, Response, jsonify, request, session, g, send_from_directory
 import psycopg2
 
 import models
 from config import Config
 from invoice import render_invoice
+import csv_io
 from auth import auth_bp, users_bp, OPEN_PATHS, staff_allowed
 from database import get_connection, ensure_schema, execute_query
 
@@ -531,6 +532,36 @@ def sale_invoice(sale_id):
     if not sale:
         return error("Sale not found", 404)
     return render_invoice(sale, models.get_settings())
+
+
+def csv_response(text, filename):
+    return Response(text, mimetype="text/csv", headers={"Content-Disposition": f"attachment; filename={filename}"})
+
+
+@app.route("/api/export/products.csv")
+def export_products():
+    return csv_response(csv_io.products_csv(), "products.csv")
+
+
+@app.route("/api/export/sales.csv")
+def export_sales():
+    def day(key):
+        return request.args.get(key) if re.fullmatch(r"\d{4}-\d{2}-\d{2}", request.args.get(key, "")) else None
+    return csv_response(csv_io.sales_csv(day("from"), day("to")), "sales.csv")
+
+
+@app.route("/api/import/products", methods=["POST"])
+def import_products():
+    rows, problems = csv_io.parse_products((request.get_json(silent=True) or {}).get("csv") or "")
+    if problems:
+        more = f"\n…and {len(problems) - 10} more" if len(problems) > 10 else ""
+        return error("\n".join(problems[:10]) + more + "\nNothing was imported.")
+    try:
+        return success(models.import_products(rows, created_by=session.get("username", "system")), "Import finished")
+    except ValueError as e:
+        return error(f"{e}\nNothing was imported.")
+    except Exception as e:
+        return error(f"Import failed ({db_error_message(e)}). Nothing was imported.")
 
 
 @app.route("/api/health", methods=["GET"])
