@@ -57,7 +57,8 @@ def sales_csv(date_from=None, date_to=None):
         f"""SELECT s.invoice_number, TO_CHAR(s.created_at + INTERVAL '330 minutes', 'YYYY-MM-DD HH24:MI') AS date,
                    s.customer_name, s.customer_gstin, s.status, s.payment_method, s.created_by AS sold_by,
                    p.sku, p.name AS product, si.quantity, si.unit_price AS price_incl_gst, si.hsn_code,
-                   si.gst_rate, si.cost_price, s.discount AS sale_discount, s.final_amount AS sale_total
+                   si.gst_rate, si.cost_price, si.returned_qty, s.discount AS sale_discount, s.final_amount AS sale_total,
+                   s.returned_amount AS sale_returned
             FROM sales s JOIN sale_items si ON si.sale_id = s.id JOIN products p ON p.id = si.product_id
             WHERE (%s::date IS NULL OR {day} >= %s::date) AND (%s::date IS NULL OR {day} <= %s::date)
             ORDER BY s.created_at, s.id, si.id""",

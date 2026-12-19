@@ -372,13 +372,14 @@ function renderSalesTable(sales) {
       <td class="mono">${escHtml(s.invoice_number)}</td>
       <td>${escHtml(s.customer_name || "Walk-in Customer")}</td>
       <td>${date}</td>
-      <td class="mono text-right">₹${Number(s.final_amount).toLocaleString("en-IN")}</td>
+      <td class="mono text-right">₹${Number(s.final_amount).toLocaleString("en-IN")}${Number(s.returned_amount) ? `<br><small class="text-muted">₹${Number(s.returned_amount).toLocaleString("en-IN")} returned</small>` : ""}</td>
       <td>${escHtml(s.payment_method || "—")}</td>
       <td><span class="badge badge-${statusClass}">${s.status}</span></td>
       <td><div class="flex gap-2">
         <button class="btn btn-sm btn-secondary" onclick="viewSale(${s.id})">View</button>
         <a class="btn btn-sm btn-secondary" href="/api/sales/${s.id}/invoice" target="_blank">Invoice</a>
-        ${s.status === "completed" ? `<button class="btn btn-sm btn-secondary" onclick="setSaleStatus(${s.id}, 'cancelled')">Cancel</button>
+        ${s.status === "completed" ? `<button class="btn btn-sm btn-secondary owner-only" onclick="openReturn(${s.id})">Return</button>
+        <button class="btn btn-sm btn-secondary" onclick="setSaleStatus(${s.id}, 'cancelled')">Cancel</button>
         <button class="btn btn-sm btn-danger" onclick="setSaleStatus(${s.id}, 'refunded')">Refund</button>` : ""}
       </div></td>
     </tr>`;
@@ -1139,4 +1140,73 @@ async function importProducts(input) {
 function exportSales() {
   const range = new URLSearchParams({ from: val("exp-from"), to: val("exp-to") });
   window.location.href = `${API_BASE}/export/sales.csv?${range}`;
+}
+
+async function openCategories() {
+  const cats = await api("/categories");
+  state.categories = cats; // renames look names up here, so no names are put into onclick text
+  document.getElementById("cat-list").innerHTML = cats.length ? cats.map(c => `
+    <div class="flex gap-2" style="justify-content:space-between;align-items:center;margin-bottom:8px">
+      <span>${escHtml(c.name)} <small class="text-muted">${c.product_count} products</small></span>
+      <span class="flex gap-2">
+        <button class="btn btn-sm btn-secondary" onclick="renameCategory(${c.id})">Rename</button>
+        <button class="btn btn-sm btn-secondary" onclick="removeCategory(${c.id})">Remove</button>
+      </span>
+    </div>`).join("") : '<p class="text-muted">No categories yet.</p>';
+  openModal("categories-modal");
+}
+
+async function categoryCall(path, method, body, done) {
+  try {
+    await api(path, { method, body: body && JSON.stringify(body) });
+    toast(done, "success");
+    openCategories();
+  } catch (e) { toast(e.message, "error"); }
+}
+
+function addCategory() {
+  categoryCall("/categories", "POST", { name: val("cat-new") }, "Category added");
+  document.getElementById("cat-new").value = "";
+}
+
+function renameCategory(id) {
+  const c = state.categories.find(x => x.id === id);
+  const name = (prompt("New name:", c.name) || "").trim();
+  if (name && name !== c.name) categoryCall(`/categories/${id}`, "PUT", { name, description: c.description, is_active: true }, "Category renamed");
+}
+
+function removeCategory(id) {
+  if (confirm("Remove this category?")) categoryCall(`/categories/${id}`, "DELETE", null, "Category removed");
+}
+
+let returningSale = null;
+let savingReturn = false;
+
+async function openReturn(saleId) {
+  const sale = await api(`/sales/${saleId}`);
+  returningSale = sale.id;
+  document.getElementById("return-invoice").textContent = `${sale.invoice_number}: enter how many of each item came back`;
+  document.getElementById("return-lines").innerHTML = sale.items.map(i => {
+    const left = i.quantity - i.returned_qty;
+    return `<div class="flex gap-2" style="justify-content:space-between;align-items:center;margin-bottom:8px">
+      <span>${escHtml(i.product_name)} <small class="text-muted">sold ${i.quantity}${i.returned_qty ? `, ${i.returned_qty} already returned` : ""}</small></span>
+      <input type="number" min="0" max="${left}" step="1" value="0" data-item="${i.id}" style="width:80px" ${left ? "" : "disabled"} />
+    </div>`;
+  }).join("");
+  openModal("return-modal");
+}
+
+async function submitReturn() {
+  if (savingReturn) return;
+  const items = [...document.querySelectorAll("#return-lines input")]
+    .map(input => ({ item_id: Number(input.dataset.item), quantity: Number(input.value) }))
+    .filter(i => i.quantity > 0);
+  if (!items.length) return toast("Enter a quantity to return", "warning");
+  savingReturn = true;
+  try {
+    const r = await api(`/sales/${returningSale}/return`, { method: "POST", body: JSON.stringify({ items }) });
+    toast(`Return recorded. Refund ₹${r.refund_amount.toLocaleString("en-IN")}`, "success");
+    closeModal("return-modal");
+    loadSales();
+  } catch (e) { toast(e.message, "error"); } finally { savingReturn = false; }
 }

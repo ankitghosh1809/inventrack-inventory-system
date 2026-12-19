@@ -102,6 +102,29 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(self.c.get(f"/api/products?search=OK-{tag}").json["data"]["products"], [])
         self.assertEqual(self.c.get("/api/export/sales.csv?from=2020-01-01").status_code, 200)
 
+    def test_part_return_restocks_and_adjusts_revenue(self):
+        month = lambda: self.c.get("/api/dashboard").json["data"]["month_revenue"]
+        start, stock = month(), self.stock(1)
+        sale = self.c.post("/api/sales", json={"items": [{"product_id": 1, "quantity": 3}]}).json["data"]
+        sale_id = sale["sale_id"]
+        item_id = self.c.get(f"/api/sales/{sale_id}").json["data"]["items"][0]["id"]
+        self.assertAlmostEqual(month() - start, 1797, places=1)
+        back = self.c.post(f"/api/sales/{sale_id}/return", json={"items": [{"item_id": item_id, "quantity": 1}]})
+        self.assertEqual((back.status_code, back.json["data"]["refund_amount"]), (200, 599.0))
+        self.assertEqual(self.stock(1), stock - 2)
+        self.assertAlmostEqual(month() - start, 1198, places=1)
+        self.assertEqual(self.c.post(f"/api/sales/{sale_id}/return", json={"items": [{"item_id": item_id, "quantity": 3}]}).status_code, 400)
+        self.c.patch(f"/api/sales/{sale_id}/status", json={"status": "cancelled"})  # restocks only the 2 still out
+        self.assertEqual(self.stock(1), stock)
+
+    def test_categories_show_counts_and_protect_used_ones(self):
+        used = next(c for c in self.c.get("/api/categories").json["data"] if c["product_count"] > 0)
+        self.assertEqual(self.c.delete(f"/api/categories/{used['id']}").status_code, 400)
+        name = f"Temp {os.getpid()}"
+        self.c.post("/api/categories", json={"name": name})
+        empty = next(c for c in self.c.get("/api/categories").json["data"] if c["name"] == name)
+        self.assertEqual(self.c.delete(f"/api/categories/{empty['id']}").status_code, 200)
+
     def test_damage_removes_stock(self):
         before = self.stock(4)
         self.c.patch("/api/products/4/stock", json={"quantity_change": 5, "movement_type": "damage"})

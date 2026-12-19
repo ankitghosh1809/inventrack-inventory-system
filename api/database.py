@@ -57,6 +57,8 @@ def ensure_schema():
             "CREATE TABLE IF NOT EXISTS settings (key VARCHAR(40) PRIMARY KEY, value TEXT NOT NULL DEFAULT '')",
             "CREATE TABLE IF NOT EXISTS users (id SERIAL PRIMARY KEY, username VARCHAR(30) NOT NULL, password_hash TEXT NOT NULL, role VARCHAR(10) NOT NULL DEFAULT 'staff' CHECK (role IN ('owner','staff')), is_active BOOLEAN NOT NULL DEFAULT TRUE, created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)",
             'CREATE UNIQUE INDEX IF NOT EXISTS users_username_key ON users (lower(username))',
+            'ALTER TABLE sale_items ADD COLUMN IF NOT EXISTS returned_qty INT NOT NULL DEFAULT 0',
+            'ALTER TABLE sales ADD COLUMN IF NOT EXISTS returned_amount DECIMAL(12,2) NOT NULL DEFAULT 0',
         ):
             cur.execute(statement)
     _upgraded = True

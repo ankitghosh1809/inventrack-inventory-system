@@ -17,7 +17,7 @@ number and overselling — see create_sale's docstring below.
 
 import psycopg2.extras
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from database import execute_query, get_connection
 
 
@@ -63,11 +63,11 @@ def save_settings(data):
 # ─────────────────────────────────────────────
 
 def get_all_categories(active_only=True):
-    if active_only:
-        return execute_query(
-            "SELECT * FROM categories WHERE is_active = TRUE ORDER BY name", fetch=True
-        )
-    return execute_query("SELECT * FROM categories ORDER BY name", fetch=True)
+    return execute_query(
+        f"""SELECT c.*, (SELECT COUNT(*) FROM products p WHERE p.category_id = c.id AND p.is_active) AS product_count
+            FROM categories c {"WHERE c.is_active" if active_only else ""} ORDER BY c.name""",
+        fetch=True,
+    )
 
 
 def get_category_by_id(category_id):
@@ -519,18 +519,21 @@ def cancel_or_refund_sale(sale_id, new_status, created_by="system"):
         sale_items = cur.fetchall()
 
         for item in sale_items:
+            back = item["quantity"] - item["returned_qty"]  # units already returned are already restocked
+            if back <= 0:
+                continue
             cur.execute("SELECT * FROM products WHERE id = %s FOR UPDATE", (item["product_id"],))
             product = cur.fetchone()
             if not product:
                 continue  # product no longer exists — nothing to restock
-            new_stock = product["quantity_in_stock"] + item["quantity"]
+            new_stock = product["quantity_in_stock"] + back
             cur.execute(
                 "UPDATE products SET quantity_in_stock = %s WHERE id = %s",
                 (new_stock, item["product_id"]),
             )
             _log_stock_movement_tx(
                 cur, product_id=item["product_id"], movement_type="return",
-                quantity_change=item["quantity"], quantity_after=new_stock,
+                quantity_change=back, quantity_after=new_stock,
                 reference_id=sale_id, notes=f"Sale #{sale_id} {new_status}",
                 created_by=created_by,
             )
@@ -628,14 +631,14 @@ def get_dashboard_summary():
 
     # Revenue today
     today_revenue = execute_query(
-        """SELECT COALESCE(SUM(final_amount), 0) AS revenue
+        """SELECT COALESCE(SUM(final_amount - returned_amount), 0) AS revenue
            FROM sales WHERE DATE(created_at + INTERVAL '330 minutes') = DATE(NOW() AT TIME ZONE 'Asia/Kolkata') AND status = 'completed'""",
         fetch=True,
     )[0]["revenue"]
 
     # Revenue this month
     month_revenue = execute_query(
-        """SELECT COALESCE(SUM(final_amount), 0) AS revenue
+        """SELECT COALESCE(SUM(final_amount - returned_amount), 0) AS revenue
            FROM sales
            WHERE DATE_TRUNC('month', created_at + INTERVAL '330 minutes') = DATE_TRUNC('month', NOW() AT TIME ZONE 'Asia/Kolkata')
              AND status = 'completed'""",
@@ -644,9 +647,9 @@ def get_dashboard_summary():
 
     # Profit this month = money taken minus what the goods cost when they were sold
     month_profit = execute_query(
-        """SELECT COALESCE(SUM(s.final_amount), 0) - COALESCE(SUM(c.cost), 0) AS profit
+        """SELECT COALESCE(SUM(s.final_amount - s.returned_amount), 0) - COALESCE(SUM(c.cost), 0) AS profit
            FROM sales s
-           LEFT JOIN (SELECT sale_id, SUM(quantity * cost_price) AS cost FROM sale_items GROUP BY sale_id) c
+           LEFT JOIN (SELECT sale_id, SUM((quantity - returned_qty) * cost_price) AS cost FROM sale_items GROUP BY sale_id) c
                   ON c.sale_id = s.id
            WHERE DATE_TRUNC('month', s.created_at + INTERVAL '330 minutes') = DATE_TRUNC('month', NOW() AT TIME ZONE 'Asia/Kolkata')
              AND s.status = 'completed'""",
@@ -670,7 +673,7 @@ def get_sales_chart_data(days=7):
     return execute_query(
         """SELECT DATE(created_at + INTERVAL '330 minutes') AS date,
                   COUNT(*) AS orders,
-                  COALESCE(SUM(final_amount), 0) AS revenue
+                  COALESCE(SUM(final_amount - returned_amount), 0) AS revenue
            FROM sales
            WHERE DATE(created_at + INTERVAL '330 minutes') > DATE(NOW() AT TIME ZONE 'Asia/Kolkata') - %s
              AND status = 'completed'
@@ -683,8 +686,8 @@ def get_sales_chart_data(days=7):
 
 def get_top_selling_products(limit=5):
     return execute_query(
-        """SELECT p.name, p.sku, SUM(si.quantity) AS total_sold,
-                  SUM(si.total_price) AS total_revenue
+        """SELECT p.name, p.sku, SUM(si.quantity - si.returned_qty) AS total_sold,
+                  SUM(si.unit_price * (si.quantity - si.returned_qty)) AS total_revenue
            FROM sale_items si
            JOIN products p ON si.product_id = p.id
            JOIN sales sa ON sa.id = si.sale_id AND sa.status = 'completed'
@@ -773,6 +776,59 @@ def import_products(rows, created_by="system"):
             created += 1
         conn.commit()
         return {"created": created, "updated": updated, "unmatched_suppliers": sorted(unmatched)}
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cur.close()
+        conn.close()
+
+
+def return_items(sale_id, items, created_by="system"):
+    """A customer brings back part of a sale: restock those units and refund their share of
+    what was paid (discount included). When every unit is back the sale becomes 'refunded'."""
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+    try:
+        cur.execute("SELECT * FROM sales WHERE id = %s FOR UPDATE", (sale_id,))
+        sale = cur.fetchone()
+        if not sale:
+            raise ValueError("Sale not found")
+        if sale["status"] != "completed":
+            raise ValueError(f"This sale is already {sale['status']}")
+        cur.execute("SELECT * FROM sale_items WHERE sale_id = %s ORDER BY product_id", (sale_id,))  # same lock order as a sale
+        lines = cur.fetchall()
+        wanted = {}
+        for item in items:
+            wanted[item["item_id"]] = wanted.get(item["item_id"], 0) + item["quantity"]
+        if not wanted or not set(wanted) <= {line["id"] for line in lines}:
+            raise ValueError("Choose items from this sale to return")
+        keep = (sale["total_amount"] - sale["discount"]) / sale["total_amount"] if sale["total_amount"] else Decimal(1)
+        refund = Decimal(0)
+        for line in lines:
+            qty = wanted.get(line["id"], 0)
+            if not qty:
+                continue
+            left = line["quantity"] - line["returned_qty"]
+            if qty > left:
+                raise ValueError(f"Only {left} of this item can still be returned")
+            refund += qty * line["unit_price"] * keep
+            cur.execute("SELECT * FROM products WHERE id = %s FOR UPDATE", (line["product_id"],))
+            product = cur.fetchone()
+            if product:
+                new_stock = product["quantity_in_stock"] + qty
+                cur.execute("UPDATE products SET quantity_in_stock = %s WHERE id = %s", (new_stock, product["id"]))
+                _log_stock_movement_tx(cur, product_id=product["id"], movement_type="return", quantity_change=qty,
+                                       quantity_after=new_stock, reference_id=sale_id,
+                                       notes=f"Part return, sale #{sale_id}", created_by=created_by)
+            cur.execute("UPDATE sale_items SET returned_qty = returned_qty + %s WHERE id = %s", (qty, line["id"]))
+        refund = refund.quantize(Decimal("0.01"), ROUND_HALF_UP)
+        everything_back = all(line["returned_qty"] + wanted.get(line["id"], 0) == line["quantity"] for line in lines)
+        status = "refunded" if everything_back else "completed"
+        cur.execute("UPDATE sales SET returned_amount = returned_amount + %s, status = %s WHERE id = %s",
+                    (refund, status, sale_id))
+        conn.commit()
+        return {"refund_amount": refund, "status": status}
     except Exception:
         conn.rollback()
         raise

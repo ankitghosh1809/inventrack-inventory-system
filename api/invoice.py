@@ -53,4 +53,5 @@ h1{{margin:0;font-size:22px}}.top{{display:flex;justify-content:space-between;ga
 {f"<tr><td>Round off</td><td class=r>{_m(round_off)}</td></tr>" if abs(round_off) >= Decimal('0.01') else ''}
 <tr><td><b>Total</b></td><td class=r><b>₹{_m(sale['final_amount'])}</b></td></tr></table>
 {f"<small>Discount of ₹{_m(sale['discount'])} is already deducted from the taxable value.</small>" if sale['discount'] else ''}
+{f"<p><small>₹{_m(sale['returned_amount'])} refunded for returned items.</small></p>" if sale['returned_amount'] else ''}
 <p><small>Payment: {escape(sale['payment_method'])}. Prices include GST.</small></p>"""

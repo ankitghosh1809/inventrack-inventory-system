@@ -225,6 +225,9 @@ def update_category(category_id):
 def remove_category(category_id):
     if not models.get_category_by_id(category_id):
         return error("Category not found", 404)
+    in_use = execute_query("SELECT COUNT(*) FROM products WHERE category_id = %s AND is_active", (category_id,))
+    if in_use:
+        return error(f"{in_use} products still use this category. Move them to another category first.")
     models.delete_category(category_id)
     return success(message="Category deactivated")
 
@@ -524,6 +527,22 @@ def write_settings():
     data["business_gstin"] = gstin
     models.save_settings(data)
     return success(models.get_settings(), "Business details saved")
+
+
+@app.route("/api/sales/<int:sale_id>/return", methods=["POST"])
+def return_sale_items(sale_id):
+    data = request.get_json(silent=True) or {}
+    try:
+        items = [{"item_id": whole(i["item_id"], "item_id"), "quantity": whole(i["quantity"], "quantity")}
+                 for i in data.get("items") or []]
+        if any(i["quantity"] <= 0 for i in items):
+            raise ValueError("Return quantities must be greater than zero")
+        result = models.return_items(sale_id, items, created_by=session.get("username", "system"))
+    except KeyError:
+        return error("Each item needs item_id and quantity")
+    except ValueError as e:
+        return error(str(e))
+    return success({"refund_amount": float(result["refund_amount"]), "status": result["status"]}, "Return recorded")
 
 
 @app.route("/api/sales/<int:sale_id>/invoice")

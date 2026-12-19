@@ -238,6 +238,7 @@
           </div>
           <div class="flex gap-2">
           <input type="file" id="import-file" accept=".csv,text/csv" hidden onchange="importProducts(this)" />
+          <button class="btn btn-secondary owner-only" onclick="openCategories()">Categories</button>
           <button class="btn btn-secondary owner-only" onclick="document.getElementById('import-file').click()">Import CSV</button>
           <a class="btn btn-secondary owner-only" href="/api/export/products.csv">Export CSV</a>
           <button class="btn btn-primary" onclick="openAddProduct()">
@@ -587,6 +588,41 @@
             <button class="btn btn-primary" type="button" onclick="submitSupplierForm()">Save Supplier</button>
           </div>
         </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Categories Modal -->
+  <div class="modal-overlay" id="categories-modal">
+    <div class="modal" style="max-width:440px">
+      <div class="modal-header">
+        <h3>Categories</h3>
+        <button class="modal-close" onclick="closeModal('categories-modal')">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="cat-list"></div>
+        <div class="flex gap-2" style="margin-top:14px">
+          <input type="text" id="cat-new" placeholder="New category name" style="flex:1" />
+          <button class="btn btn-primary" type="button" onclick="addCategory()">Add</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Return Modal -->
+  <div class="modal-overlay" id="return-modal">
+    <div class="modal" style="max-width:480px">
+      <div class="modal-header">
+        <h3>Return Items</h3>
+        <button class="modal-close" onclick="closeModal('return-modal')">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="text-muted" id="return-invoice" style="font-size:.85rem;margin-bottom:12px"></p>
+        <div id="return-lines"></div>
+        <div class="form-actions">
+          <button class="btn btn-secondary" type="button" onclick="closeModal('return-modal')">Cancel</button>
+          <button class="btn btn-primary" type="button" onclick="submitReturn()">Return &amp; restock</button>
+        </div>
       </div>
     </div>
   </div>
