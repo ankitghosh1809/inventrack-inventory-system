@@ -25,7 +25,7 @@ from database import execute_query, get_connection
 # HELPERS
 # ─────────────────────────────────────────────
 
-def next_invoice_number(cur):
+def _next_number(cur, counters, prefix):
     """INV/26-27/000001: consecutive within the financial year (April to March) and
     16 characters, as GST requires. Taken inside the sale's own transaction, so a
     failed sale leaves no gap."""
@@ -33,11 +33,15 @@ def next_invoice_number(cur):
     start = now.year if now.month >= 4 else now.year - 1
     fy = f"{start % 100:02d}-{(start + 1) % 100:02d}"
     cur.execute(
-        "INSERT INTO invoice_counters (fy, last_no) VALUES (%s, 1) "
-        "ON CONFLICT (fy) DO UPDATE SET last_no = invoice_counters.last_no + 1 RETURNING last_no",
+        f"INSERT INTO {counters} (fy, last_no) VALUES (%s, 1) "
+        f"ON CONFLICT (fy) DO UPDATE SET last_no = {counters}.last_no + 1 RETURNING last_no",
         (fy,),
     )
-    return f"INV/{fy}/{cur.fetchone()['last_no']:06d}"
+    return f"{prefix}/{fy}/{cur.fetchone()['last_no']:06d}"
+
+
+def next_invoice_number(cur):
+    return _next_number(cur, "invoice_counters", "INV")
 
 
 SETTING_KEYS = ("business_name", "business_address", "business_gstin", "business_phone")
@@ -827,8 +831,13 @@ def return_items(sale_id, items, created_by="system"):
         status = "refunded" if everything_back else "completed"
         cur.execute("UPDATE sales SET returned_amount = returned_amount + %s, status = %s WHERE id = %s",
                     (refund, status, sale_id))
+        note = _next_number(cur, "credit_counters", "CN")  # GST credit note for the returned goods
+        cur.execute(
+            "INSERT INTO credit_notes (sale_id, note_number, refund_amount, items, created_by) VALUES (%s, %s, %s, %s, %s)",
+            (sale_id, note, refund, psycopg2.extras.Json([{"item_id": k, "quantity": v} for k, v in wanted.items()]), created_by),
+        )
         conn.commit()
-        return {"refund_amount": refund, "status": status}
+        return {"refund_amount": refund, "status": status, "credit_note": note}
     except Exception:
         conn.rollback()
         raise

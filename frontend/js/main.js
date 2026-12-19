@@ -378,6 +378,7 @@ function renderSalesTable(sales) {
       <td><div class="flex gap-2">
         <button class="btn btn-sm btn-secondary" onclick="viewSale(${s.id})">View</button>
         <a class="btn btn-sm btn-secondary" href="/api/sales/${s.id}/invoice" target="_blank">Invoice</a>
+        ${Number(s.returned_amount) ? `<a class="btn btn-sm btn-secondary" href="/api/sales/${s.id}/credit-notes" target="_blank">Credit note</a>` : ""}
         ${s.status === "completed" ? `<button class="btn btn-sm btn-secondary owner-only" onclick="openReturn(${s.id})">Return</button>
         <button class="btn btn-sm btn-secondary" onclick="setSaleStatus(${s.id}, 'cancelled')">Cancel</button>
         <button class="btn btn-sm btn-danger" onclick="setSaleStatus(${s.id}, 'refunded')">Refund</button>` : ""}

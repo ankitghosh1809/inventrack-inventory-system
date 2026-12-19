@@ -55,3 +55,42 @@ h1{{margin:0;font-size:22px}}.top{{display:flex;justify-content:space-between;ga
 {f"<small>Discount of ₹{_m(sale['discount'])} is already deducted from the taxable value.</small>" if sale['discount'] else ''}
 {f"<p><small>₹{_m(sale['returned_amount'])} refunded for returned items.</small></p>" if sale['returned_amount'] else ''}
 <p><small>Payment: {escape(sale['payment_method'])}. Prices include GST.</small></p>"""
+
+
+def render_credit_notes(sale, notes, biz):
+    """One printable page holding every credit note issued against a sale."""
+    shop_state, cust = biz["business_gstin"][:2], sale.get("customer_gstin") or ""
+    interstate = bool(cust and shop_state and cust[:2] != shop_state)
+    keep = (sale["total_amount"] - sale["discount"]) / sale["total_amount"] if sale["total_amount"] else Decimal(1)
+    lines = {i["id"]: i for i in sale["items"]}
+    ist = timedelta(hours=5, minutes=30)
+    sections = []
+    for note in notes:
+        rows, taxable, tax = [], Decimal(0), Decimal(0)
+        for part in note["items"]:
+            item = lines[part["item_id"]]
+            paid = _q(part["quantity"] * item["unit_price"] * keep)
+            base = _q(paid / (1 + item["gst_rate"] / 100))
+            taxable, tax = taxable + base, tax + paid - base
+            rows.append(f"<tr><td>{escape(item['product_name'])}</td><td>{escape(item['hsn_code'] or '')}</td>"
+                        f"<td class=r>{part['quantity']}</td><td class=r>{_m(base)}</td>"
+                        f"<td class=r>{item['gst_rate'].normalize():f}%</td></tr>")
+        half = _q(tax / 2)
+        split = (f"<tr><td>IGST</td><td class=r>{_m(tax)}</td></tr>" if interstate else
+                 f"<tr><td>CGST</td><td class=r>{_m(half)}</td></tr><tr><td>SGST</td><td class=r>{_m(tax - half)}</td></tr>")
+        round_off = note["refund_amount"] - (taxable + tax)
+        sections.append(f"""<section><div class=top><div><h1>{escape(biz['business_name'] or 'Your Business')}</h1>
+<small>{escape(biz['business_address'])}<br>{escape(biz['business_phone'])}<br>{('GSTIN: ' + escape(biz['business_gstin'])) if biz['business_gstin'] else ''}</small></div>
+<div class=r><h1>CREDIT NOTE</h1><small>No: <b>{escape(note['note_number'])}</b><br>{(note['created_at'] + ist).strftime('%d %b %Y')}</small></div></div>
+<p><b>Customer:</b> {escape(sale['customer_name'] or 'Walk-in Customer')}{(' (GSTIN ' + escape(cust) + ')') if cust else ''}<br>
+<small>Against invoice {escape(sale['invoice_number'])} dated {(sale['created_at'] + ist).strftime('%d %b %Y')}</small></p>
+<table><tr><th>Item returned</th><th>HSN</th><th class=r>Qty</th><th class=r>Taxable value</th><th class=r>GST</th></tr>{''.join(rows)}</table>
+<table class=tot><tr><td>Taxable value</td><td class=r>{_m(taxable)}</td></tr>{split}
+{f"<tr><td>Round off</td><td class=r>{_m(round_off)}</td></tr>" if abs(round_off) >= Decimal('0.01') else ''}
+<tr><td><b>Total refunded</b></td><td class=r><b>₹{_m(note['refund_amount'])}</b></td></tr></table></section>""")
+    return f"""<!doctype html><meta charset=utf-8><title>Credit note {escape(sale['invoice_number'])}</title>
+<style>body{{font:14px system-ui,sans-serif;max-width:760px;margin:24px auto;padding:0 16px;color:#111}}
+table{{width:100%;border-collapse:collapse;margin:14px 0}}th,td{{padding:6px 8px;border-bottom:1px solid #ddd;text-align:left}}
+.r{{text-align:right}}.tot{{width:260px;margin-left:auto}}h1{{margin:0;font-size:22px}}small{{color:#555}}
+.top{{display:flex;justify-content:space-between;gap:16px}}section{{page-break-after:always}}@media print{{button{{display:none}}}}</style>
+<button onclick="window.print()">Print / Save as PDF</button>{''.join(sections)}"""

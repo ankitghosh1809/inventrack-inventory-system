@@ -74,6 +74,9 @@ class ApiTest(unittest.TestCase):
         staff = app.test_client()
         self.assertEqual(staff.post("/api/auth/login", json={"username": name.lower(), "password": "secret1"}).status_code, 200)
         self.assertNotIn("month_profit", staff.get("/api/dashboard").json["data"])
+        shown = staff.get("/api/products").json["data"]["products"][0]
+        self.assertTrue("selling_price" in shown and "unit_price" not in shown)  # price yes, cost no
+        self.assertIn("unit_price", self.c.get("/api/products").json["data"]["products"][0])
         sale = staff.post("/api/sales", json={"items": [{"product_id": 1, "quantity": 1}]})
         self.assertEqual(sale.status_code, 201)
         for call in (staff.delete("/api/products/2"), staff.get("/api/users"), staff.get("/api/export/products.csv"), staff.put("/api/settings", json={}),
@@ -124,6 +127,26 @@ class ApiTest(unittest.TestCase):
         self.c.post("/api/categories", json={"name": name})
         empty = next(c for c in self.c.get("/api/categories").json["data"] if c["name"] == name)
         self.assertEqual(self.c.delete(f"/api/categories/{empty['id']}").status_code, 200)
+
+    def test_credit_notes_for_returns_and_refunds(self):
+        sale = self.c.post("/api/sales", json={"items": [{"product_id": 1, "quantity": 2}]}).json["data"]
+        sale_id = sale["sale_id"]
+        item_id = self.c.get(f"/api/sales/{sale_id}").json["data"]["items"][0]["id"]
+        back = self.c.post(f"/api/sales/{sale_id}/return", json={"items": [{"item_id": item_id, "quantity": 1}]}).json["data"]
+        self.assertRegex(back["credit_note"], r"^CN/\d\d-\d\d/\d{6}$")
+        page = self.c.get(f"/api/sales/{sale_id}/credit-notes").get_data(as_text=True)
+        self.assertTrue(back["credit_note"] in page and "CREDIT NOTE" in page)
+        self.c.patch(f"/api/sales/{sale_id}/status", json={"status": "refunded"})  # refund = return the rest, new credit note
+        done = self.c.get(f"/api/sales/{sale_id}").json["data"]
+        self.assertEqual((done["status"], float(done["returned_amount"])), ("refunded", 1198.0))
+        self.assertEqual(self.c.get(f"/api/sales/{sale_id}/credit-notes").get_data(as_text=True).count("CREDIT NOTE"), 2)
+
+    def test_login_locks_after_repeated_failures(self):
+        ip, bot, ghost = {"X-Forwarded-For": f"203.0.113.{os.getpid() % 250}"}, app.test_client(), f"ghost{os.getpid()}"
+        for _ in range(8):
+            self.assertEqual(bot.post("/api/auth/login", json={"username": ghost, "password": "x"}, headers=ip).status_code, 401)
+        right = bot.post("/api/auth/login", json={"username": "admin", "password": "test"}, headers=ip)
+        self.assertEqual(right.status_code, 429)  # locked, even with the right password
 
     def test_damage_removes_stock(self):
         before = self.stock(4)

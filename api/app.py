@@ -1,4 +1,4 @@
-import re, sys, os
+import json, re, sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 """
@@ -20,7 +20,7 @@ import psycopg2
 
 import models
 from config import Config
-from invoice import render_invoice
+from invoice import render_invoice, render_credit_notes
 import csv_io
 from auth import auth_bp, users_bp, OPEN_PATHS, staff_allowed
 from database import get_connection, ensure_schema, execute_query
@@ -177,7 +177,8 @@ def dashboard():
     summary["top_products"] = models.get_top_selling_products(5)
     summary["category_stock"] = models.get_category_stock_value()
     if session.get("role", "owner") != "owner":
-        summary.pop("month_profit", None)  # profit is for owners
+        summary.pop("month_profit", None)  # profit and stock value at cost are for owners
+        summary["category_stock"] = []
     return success(summary)
 
 
@@ -494,7 +495,13 @@ def update_sale_status(sale_id):
         return error(f"Sale is already {sale['status']}")
 
     try:
-        models.cancel_or_refund_sale(sale_id, new_status, created_by=session.get("username", "system"))
+        user = session.get("username", "system")
+        if new_status == "refunded":  # a refund returns everything still out, so it gets a credit note too
+            left = [{"item_id": i["id"], "quantity": i["quantity"] - i["returned_qty"]}
+                    for i in sale["items"] if i["quantity"] > i["returned_qty"]]
+            models.return_items(sale_id, left, created_by=user)
+        else:
+            models.cancel_or_refund_sale(sale_id, new_status, created_by=user)
         return success(message=f"Sale marked as {new_status} and stock restored")
     except ValueError as e:
         return error(str(e))
@@ -542,7 +549,17 @@ def return_sale_items(sale_id):
         return error("Each item needs item_id and quantity")
     except ValueError as e:
         return error(str(e))
-    return success({"refund_amount": float(result["refund_amount"]), "status": result["status"]}, "Return recorded")
+    return success({"refund_amount": float(result["refund_amount"]), "status": result["status"],
+                    "credit_note": result["credit_note"]}, "Return recorded")
+
+
+@app.route("/api/sales/<int:sale_id>/credit-notes")
+def sale_credit_notes(sale_id):
+    sale = models.get_sale_by_id(sale_id)
+    notes = execute_query("SELECT * FROM credit_notes WHERE sale_id = %s ORDER BY id", (sale_id,), fetch=True)
+    if not sale or not notes:
+        return error("No credit notes for this sale", 404)
+    return render_credit_notes(sale, notes, models.get_settings())
 
 
 @app.route("/api/sales/<int:sale_id>/invoice")
@@ -581,6 +598,22 @@ def import_products():
         return error(f"{e}\nNothing was imported.")
     except Exception as e:
         return error(f"Import failed ({db_error_message(e)}). Nothing was imported.")
+
+
+@app.after_request
+def hide_costs_from_staff(response):
+    """Staff see what things sell for, not what they cost."""
+    if session.get("role", "owner") == "owner" or not response.is_json:
+        return response
+    drop = {"unit_cost", "cost_price"} | ({"unit_price"} if request.path.startswith("/api/products") else set())
+
+    def clean(x):
+        if isinstance(x, dict):
+            return {k: clean(v) for k, v in x.items() if k not in drop}
+        return [clean(v) for v in x] if isinstance(x, list) else x
+
+    response.set_data(json.dumps(clean(response.get_json())))
+    return response
 
 
 @app.route("/api/health", methods=["GET"])

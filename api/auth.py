@@ -52,12 +52,26 @@ def _authenticate(username, password):
     return None
 
 
+def _client_ip():
+    # behind Vercel the real address is the first entry of X-Forwarded-For
+    return (request.headers.get("X-Forwarded-For", request.remote_addr or "").split(",")[0].strip() or "unknown")[:64]
+
+
 @auth_bp.route("/login", methods=["POST"])
 def login():
     data = request.get_json(silent=True) or {}
-    found = _authenticate((data.get("username") or "").strip(), data.get("password") or "")
+    username, ip = (data.get("username") or "").strip(), _client_ip()
+    recent = execute_query(
+        "SELECT COUNT(*) FILTER (WHERE ip = %s) AS by_ip, COUNT(*) FILTER (WHERE lower(username) = lower(%s)) AS by_name "
+        "FROM login_attempts WHERE attempted_at > NOW() - INTERVAL '15 minutes'", (ip, username), fetch=True)[0]
+    if recent["by_ip"] >= 8 or recent["by_name"] >= 30:  # even the right password waits out the 15 minutes
+        return _json(False, "Too many failed attempts. Try again in 15 minutes.", status=429)
+    found = _authenticate(username, data.get("password") or "")
     if not found:
+        execute_query("INSERT INTO login_attempts (username, ip) VALUES (%s, %s)", (username[:100], ip))
+        execute_query("DELETE FROM login_attempts WHERE attempted_at < NOW() - INTERVAL '1 day'")
         return _json(False, "Invalid username or password", status=401)
+    execute_query("DELETE FROM login_attempts WHERE ip = %s", (ip,))
     role, uid, name = found
     session.clear()
     session.update(logged_in=True, username=name, role=role, uid=uid)
