@@ -846,3 +846,49 @@ def return_items(sale_id, items, created_by="system"):
     finally:
         cur.close()
         conn.close()
+
+
+def get_reorder_list():
+    """Products at or below their reorder level, grouped by supplier, with how much to order."""
+    rows = execute_query(
+        """SELECT p.sku, p.name, p.quantity_in_stock AS stock, p.reorder_quantity AS to_order, p.unit,
+                  s.id AS supplier_id, s.name AS supplier, s.email, s.phone
+           FROM products p LEFT JOIN suppliers s ON s.id = p.supplier_id AND s.is_active
+           WHERE p.is_active AND p.quantity_in_stock <= p.reorder_level
+           ORDER BY s.name NULLS LAST, p.name""",
+        fetch=True,
+    )
+    groups = {}
+    for r in rows:
+        group = groups.setdefault(r["supplier_id"], {"supplier": r["supplier"], "email": r["email"],
+                                                     "phone": r["phone"], "items": []})
+        group["items"].append({k: r[k] for k in ("sku", "name", "stock", "to_order", "unit")})
+    return list(groups.values())
+
+
+def get_report(date_from=None, date_to=None):
+    """Sales, payment methods, GST and profit between two Indian dates, both included.
+    No dates means today; a start date alone runs up to today."""
+    today = datetime.now(timezone(timedelta(hours=5, minutes=30))).date().isoformat()
+    date_from = date_from or today
+    date_to = date_to or max(date_from, today)
+    where = "s.status = 'completed' AND DATE(s.created_at + INTERVAL '330 minutes') BETWEEN %s AND %s"
+    dates = (date_from, date_to)
+    by_payment = execute_query(
+        f"""SELECT payment_method AS method, COUNT(*) AS count, SUM(final_amount - returned_amount) AS amount
+            FROM sales s WHERE {where} GROUP BY 1 ORDER BY 3 DESC""", dates, fetch=True)
+    gst = execute_query(
+        f"""SELECT l.gst_rate AS rate, ROUND(SUM(l.net / (1 + l.gst_rate / 100)), 2) AS taxable,
+                   ROUND(SUM(l.net - l.net / (1 + l.gst_rate / 100)), 2) AS tax
+            FROM (SELECT si.gst_rate, si.unit_price * (si.quantity - si.returned_qty) *
+                         CASE WHEN s.total_amount = 0 THEN 1 ELSE (s.total_amount - s.discount) / s.total_amount END AS net
+                  FROM sale_items si JOIN sales s ON s.id = si.sale_id WHERE {where}) l
+            GROUP BY l.gst_rate ORDER BY l.gst_rate""", dates, fetch=True)
+    profit = execute_query(
+        f"""SELECT COALESCE(SUM(s.final_amount - s.returned_amount), 0) - COALESCE(SUM(c.cost), 0) AS profit
+            FROM sales s LEFT JOIN (SELECT sale_id, SUM((quantity - returned_qty) * cost_price) AS cost
+                                    FROM sale_items GROUP BY sale_id) c ON c.sale_id = s.id
+            WHERE {where}""", dates, fetch=True)[0]["profit"]
+    return {"from": date_from, "to": date_to, "sales_count": sum(r["count"] for r in by_payment),
+            "net_sales": float(sum(r["amount"] for r in by_payment)), "profit": float(profit),
+            "by_payment": by_payment, "gst": gst}

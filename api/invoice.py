@@ -12,7 +12,12 @@ def _m(x):
     return f"{_q(x):,.2f}"
 
 
-def render_invoice(sale, biz):
+COMPACT_CSS = ('@page{size:80mm auto;margin:3mm}body{max-width:72mm;font-size:12px;margin:0 auto}'
+               'table:not(.tot) :is(th,td):is(:nth-child(2),:nth-child(5)){display:none}'
+               '.top{display:block}.top .r{text-align:left}.tot{width:100%}')
+
+
+def render_invoice(sale, biz, compact=False):
     shop_state = biz["business_gstin"][:2]
     cust = sale.get("customer_gstin") or ""
     interstate = bool(cust and shop_state and cust[:2] != shop_state)  # other state: IGST
@@ -40,7 +45,7 @@ def render_invoice(sale, biz):
 table{{width:100%;border-collapse:collapse;margin:14px 0}}th,td{{padding:6px 8px;border-bottom:1px solid #ddd;text-align:left}}
 .r{{text-align:right}}.tot{{width:260px;margin-left:auto}}.void{{color:#b00;font-size:28px;font-weight:700;margin:0}}
 h1{{margin:0;font-size:22px}}.top{{display:flex;justify-content:space-between;gap:16px}}small{{color:#555}}
-@media print{{button{{display:none}}}}</style>
+{COMPACT_CSS if compact else ''}@media print{{button{{display:none}}}}</style>
 <button onclick="window.print()">Print / Save as PDF</button>
 <div class=top><div><h1>{escape(biz['business_name'] or 'Your Business')}</h1>
 <small>{escape(biz['business_address'])}<br>{escape(biz['business_phone'])}<br>{gstin}</small></div>

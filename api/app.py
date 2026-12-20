@@ -569,7 +569,7 @@ def sale_invoice(sale_id):
     sale = models.get_sale_by_id(sale_id)
     if not sale:
         return error("Sale not found", 404)
-    return render_invoice(sale, models.get_settings())
+    return render_invoice(sale, models.get_settings(), compact=request.args.get("size") == "80")  # 80mm receipt paper
 
 
 def csv_response(text, filename):
@@ -616,6 +616,18 @@ def hide_costs_from_staff(response):
 
     response.set_data(json.dumps(clean(response.get_json())))
     return response
+
+
+@app.route("/api/reorder")
+def reorder_list():
+    return success(models.get_reorder_list())
+
+
+@app.route("/api/reports/summary")
+def report_summary():
+    def day(key):
+        return request.args.get(key) if re.fullmatch(r"\d{4}-\d{2}-\d{2}", request.args.get(key, "")) else None
+    return success(models.get_report(day("from"), day("to")))
 
 
 @app.route("/api/health", methods=["GET"])

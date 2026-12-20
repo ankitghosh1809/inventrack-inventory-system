@@ -361,6 +361,7 @@
           <div class="flex gap-2">
           <input type="date" id="exp-from" class="owner-only" title="From date" />
           <input type="date" id="exp-to" class="owner-only" title="To date" />
+          <button class="btn btn-secondary owner-only" onclick="openReport()">Report</button>
           <button class="btn btn-secondary owner-only" onclick="exportSales()">Export CSV</button>
           <button class="btn btn-secondary" onclick="openBusinessDetails()">Business details</button>
           <button class="btn btn-secondary" onclick="openStaff()">Staff</button>
@@ -408,7 +409,10 @@
             <h2>Restock Alerts</h2>
             <p>Products that have fallen below their reorder threshold</p>
           </div>
+          <div class="flex gap-2">
+          <button class="btn btn-primary" onclick="openOrderList()">Order list</button>
           <button class="btn btn-secondary" onclick="loadAlerts()">Refresh</button>
+          </div>
         </div>
 
         <div class="card">
@@ -593,6 +597,31 @@
           </div>
         </form>
       </div>
+    </div>
+  </div>
+
+  <!-- Order List Modal -->
+  <div class="modal-overlay" id="order-modal">
+    <div class="modal" style="max-width:520px">
+      <div class="modal-header">
+        <h3>Order List</h3>
+        <button class="modal-close" onclick="closeModal('order-modal')">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="text-muted" style="font-size:.85rem;margin-bottom:12px">Low-stock items grouped by supplier. Copy the message or send it straight from here.</p>
+        <div id="order-groups"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Report Modal -->
+  <div class="modal-overlay" id="report-modal">
+    <div class="modal" style="max-width:480px">
+      <div class="modal-header">
+        <h3>Sales Report</h3>
+        <button class="modal-close" onclick="closeModal('report-modal')">✕</button>
+      </div>
+      <div class="modal-body" id="report-body"></div>
     </div>
   </div>
 

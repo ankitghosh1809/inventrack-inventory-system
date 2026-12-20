@@ -378,6 +378,7 @@ function renderSalesTable(sales) {
       <td><div class="flex gap-2">
         <button class="btn btn-sm btn-secondary" onclick="viewSale(${s.id})">View</button>
         <a class="btn btn-sm btn-secondary" href="/api/sales/${s.id}/invoice" target="_blank">Invoice</a>
+        <a class="btn btn-sm btn-secondary" href="/api/sales/${s.id}/invoice?size=80" target="_blank">Receipt</a>
         ${Number(s.returned_amount) ? `<a class="btn btn-sm btn-secondary" href="/api/sales/${s.id}/credit-notes" target="_blank">Credit note</a>` : ""}
         ${s.status === "completed" ? `<button class="btn btn-sm btn-secondary owner-only" onclick="openReturn(${s.id})">Return</button>
         <button class="btn btn-sm btn-secondary" onclick="setSaleStatus(${s.id}, 'cancelled')">Cancel</button>
@@ -1241,4 +1242,50 @@ async function scanSaleProduct(event) {
   input.value = "";
   await loadSaleProducts("");
   input.focus();
+}
+
+async function openOrderList() {
+  const [groups, biz] = await Promise.all([api("/reorder"), api("/settings")]);
+  const box = document.getElementById("order-groups");
+  box.innerHTML = groups.length ? "" : '<p class="text-muted">Nothing needs ordering right now.</p>';
+  groups.forEach(g => {
+    const text = [`Hello ${g.supplier || ""},`, "", `Please send${biz.business_name ? ` to ${biz.business_name}` : ""}:`,
+      ...g.items.map((i, n) => `${n + 1}. ${i.name} (${i.sku}): ${i.to_order} ${i.unit}`), "", "Thank you"].join("\n");
+    const section = document.createElement("div");
+    section.style.marginBottom = "18px";
+    section.innerHTML = `<h4 style="margin-bottom:6px">${escHtml(g.supplier || "No supplier set")}</h4>
+      <textarea readonly rows="${g.items.length + 5}" style="width:100%"></textarea><div class="flex gap-2" style="margin-top:6px"></div>`;
+    section.querySelector("textarea").value = text; // set as text, never as HTML
+    const actions = section.querySelector(".flex");
+    const link = (label, href) => {
+      const a = Object.assign(document.createElement("a"), { className: "btn btn-sm btn-secondary", textContent: label, href, target: "_blank" });
+      actions.append(a);
+    };
+    const copy = Object.assign(document.createElement("button"), { className: "btn btn-sm btn-primary", textContent: "Copy" });
+    copy.onclick = () => navigator.clipboard.writeText(text).then(() => toast("Copied", "success"));
+    actions.append(copy);
+    link("WhatsApp", `https://wa.me/?text=${encodeURIComponent(text)}`);
+    if (g.email) link("Email", `mailto:${g.email}?subject=${encodeURIComponent("Order request")}&body=${encodeURIComponent(text)}`);
+    box.append(section);
+  });
+  openModal("order-modal");
+}
+
+async function openReport() {
+  const r = await api(`/reports/summary?${new URLSearchParams({ from: val("exp-from"), to: val("exp-to") })}`);
+  const rupee = n => "₹" + Number(n).toLocaleString("en-IN", { maximumFractionDigits: 2 });
+  const rows = (items, cells) => items.length ? items.map(cells).join("") : '<tr><td colspan="3" class="text-muted">No sales</td></tr>';
+  document.getElementById("report-body").innerHTML = `
+    <p class="text-muted" style="margin-bottom:10px">${r.from === r.to ? r.from : `${r.from} to ${r.to}`} (leave the dates empty for today)</p>
+    <div class="flex gap-2" style="justify-content:space-between;margin-bottom:14px">
+      <div><b style="font-size:1.3rem">${rupee(r.net_sales)}</b><br><small class="text-muted">${r.sales_count} sales, after returns</small></div>
+      <div><b style="font-size:1.3rem">${rupee(r.profit)}</b><br><small class="text-muted">profit</small></div>
+    </div>
+    <h4>By payment method</h4>
+    <table><tbody>${rows(r.by_payment, p => `<tr><td>${escHtml(p.method)}</td><td>${p.count} sales</td><td class="text-right">${rupee(p.amount)}</td></tr>`)}</tbody></table>
+    <h4 style="margin-top:14px">GST collected</h4>
+    <table><thead><tr><th>Rate</th><th class="text-right">Taxable value</th><th class="text-right">GST</th></tr></thead>
+    <tbody>${rows(r.gst, g => `<tr><td>${Number(g.rate)}%</td><td class="text-right">${rupee(g.taxable)}</td><td class="text-right">${rupee(g.tax)}</td></tr>`)}</tbody></table>
+    <small class="text-muted">Totals can differ from individual invoices by a few paise.</small>`;
+  openModal("report-modal");
 }

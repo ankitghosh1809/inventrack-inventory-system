@@ -79,7 +79,7 @@ class ApiTest(unittest.TestCase):
         self.assertIn("unit_price", self.c.get("/api/products").json["data"]["products"][0])
         sale = staff.post("/api/sales", json={"items": [{"product_id": 1, "quantity": 1}]})
         self.assertEqual(sale.status_code, 201)
-        for call in (staff.delete("/api/products/2"), staff.get("/api/users"), staff.get("/api/export/products.csv"), staff.put("/api/settings", json={}),
+        for call in (staff.delete("/api/products/2"), staff.get("/api/users"), staff.get("/api/export/products.csv"), staff.get("/api/reports/summary"), staff.put("/api/settings", json={}),
                      staff.patch("/api/products/2/stock", json={"quantity_change": 1})):
             self.assertEqual(call.status_code, 403)
         self.assertEqual(self.c.get(f"/api/sales/{sale.json['data']['sale_id']}").json["data"]["created_by"], name)
@@ -156,6 +156,26 @@ class ApiTest(unittest.TestCase):
         self.assertEqual([p["barcode"] for p in found], [code])
         again = self.c.post("/api/products", json={**base, "sku": f"BC2-{code}", "barcode": code})
         self.assertEqual(again.status_code, 400)
+
+    def test_reorder_list_matches_low_stock(self):
+        groups = self.c.get("/api/reorder").json["data"]
+        listed = {i["sku"] for g in groups for i in g["items"]}
+        self.assertTrue(listed and all(g["items"] for g in groups))
+        self.assertEqual(listed, {a["sku"] for a in self.c.get("/api/alerts").json["data"]})
+
+    def test_report_totals_payments_and_gst(self):
+        before = self.c.get("/api/reports/summary").json["data"]
+        self.sell(2)  # a cash sale
+        after = self.c.get("/api/reports/summary").json["data"]
+        self.assertEqual(after["sales_count"], before["sales_count"] + 1)
+        self.assertAlmostEqual(after["net_sales"] - before["net_sales"], 1198, places=1)
+        self.assertTrue(any(p["method"] == "cash" for p in after["by_payment"]) and after["gst"])
+        self.assertEqual(app.test_client().get("/api/reports/summary").status_code, 401)
+
+    def test_receipt_is_the_compact_invoice(self):
+        sale = self.sell(1).json["data"]["sale_id"]
+        self.assertIn("80mm", self.c.get(f"/api/sales/{sale}/invoice?size=80").get_data(as_text=True))
+        self.assertNotIn("80mm", self.c.get(f"/api/sales/{sale}/invoice").get_data(as_text=True))
 
     def test_damage_removes_stock(self):
         before = self.stock(4)
